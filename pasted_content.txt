@@ -1,0 +1,332 @@
+Abaixo está a especificação completa, estruturada nos documentos recomendados e focada exclusivamente no **Módulo Financeiro (Core Finance)**. O conteúdo está pronto para ser salvo em arquivos Markdown (`.md`) no seu repositório e utilizado como contexto para agentes de IA de programação.
+
+---
+
+## 📁 `docs/00-visao-geral.md`
+
+### 1. Identidade do Projeto
+
+* **Nome do Sistema:** FinCore ERP (Módulo Financeiro)
+* **Objetivo Principal:** Centralizar, automatizar e auditar toda a gestão de fluxo de caixa, contas a pagar, contas a receber, conciliação bancária e análise de resultado (DRE) da empresa.
+* **Problema que Resolve:** Elimina controles paralelos em planilhas, previne furos de caixa, evita pagamentos em duplicidade, automatiza a conciliação bancária e fornece visão financeira em tempo real sob regime de caixa e competência.
+* **Escopo Incluído:** Cadastros base (Clientes/Fornecedores, Categorias/Plano de Contas, Centros de Custo, Contas Bancárias), Contas a Pagar (AP), Contas a Receber (AR), Tesouraria/Movimentações, Conciliação Bancária (OFX/API) e Relatórios Gerenciais (Fluxo de Caixa e DRE).
+* **Fora de Escopo (Não-Objetivos):** Controle físico de estoque, ordens de produção industrial (PCP), frente de caixa (PDV) e folha de pagamento detalhada (RH). Estes sistemas apenas enviarão lançamentos financeiros via API/Webhooks.
+
+---
+
+## 📁 `docs/01-requisitos-negocio.md` (BRD)
+
+* **RNeg-01 (Duplo Regime Contábil):** O sistema deve apurar resultados tanto pelo **Regime de Competência** (data do fato gerador/emissão) quanto pelo **Regime de Caixa** (data da efetiva liquidação financeira).
+* **RNeg-02 (Rastreabilidade e Auditoria):** Nenhuma movimentação financeira consolidada pode ser excluída fisicamente do banco de dados; correções devem ocorrer exclusivamente via lançamentos de estorno.
+* **RNeg-03 (Centro de Custos e Rateio):** Toda receita ou despesa deve ser alocada a pelo menos um Plano de Contas (Natureza Financeira) e poderá ser rateada percentual ou valorativamente entre múltiplos Centros de Custo.
+* **RNeg-04 (Previsibilidade de Caixa):** O sistema deve projetar o saldo futuro combinando o saldo real atual das contas bancárias com os títulos em aberto e lançamentos recorrentes previstos.
+
+---
+
+## 📁 `docs/02-requisitos-funcionais.md` (FSD)
+
+| ID | Módulo | Requisito Funcional | Critério de Aceitação Resumido |
+| --- | --- | --- | --- |
+| **RF-001** | Cadastros | Gerenciar Plano de Contas hierárquico (Receitas, Custos Variáveis, Despesas Fixas, Investimentos). | Permite criar árvore de até 4 níveis com código estruturado (ex: `1.01.002`). |
+| **RF-002** | Cadastros | Gerenciar Centros de Custo (Departamentos, Projetos ou Unidades de Negócio). | Permite ativar/inativar centros e vincular responsáveis. |
+| **RF-003** | Cadastros | Gerenciar Contas Financeiras (Conta Corrente, Conta Investimento, Caixa Físico, Cartão). | Registra banco, agência, conta, saldo inicial e data do saldo inicial. |
+| **RF-004** | Cadastros | Gerenciar Parceiros de Negócio (Clientes, Fornecedores, Funcionários). | Valida CPF/CNPJ único, dados bancários/Chave PIX e endereço. |
+| **RF-005** | Títulos (AP/AR) | Registrar títulos a pagar e a receber (únicos, parcelados ou recorrentes). | Gera $N$ parcelas automaticamente mantendo vínculo com o lançamento pai. |
+| **RF-006** | Títulos (AP/AR) | Realizar baixa total ou parcial de títulos com cálculo de encargos. | Permite informar juros, multa, descontos e taxas, gerando saldo residual se parcial. |
+| **RF-007** | Tesouraria | Realizar transferências entre contas internas da empresa. | Cria simultaneamente um débito na origem e um crédito no destino sob uma única transação. |
+| **RF-008** | Conciliação | Importar extrato bancário (formato OFX ou via API/Webhook) e parear com lançamentos. | Sugere pareamento automático por data exata/aproximada e valor idêntico. |
+| **RF-009** | Relatórios | Emitir Demonstrativo de Resultados do Exercício (DRE) Gerencial. | Exibe estrutura vertical por competência ou caixa, comparando períodos. |
+| **RF-010** | Relatórios | Emitir Fluxo de Caixa Diário e Mensal (Realizado vs. Previsto). | Exibe saldo inicial, entradas, saídas, geração de caixa e saldo final acumulado. |
+
+---
+
+## 📁 `docs/03-requisitos-nao-funcionais.md`
+
+* **RNF-001 (Precisão Numérica):** Todos os cálculos e armazenamentos monetários devem utilizar ponto fixo (`DECIMAL(15,2)` no banco e bibliotecas como `Decimal.js` ou `BigDecimal` no backend). O uso de `FLOAT` ou `DOUBLE` é estritamente proibido para evitar erros de arredondamento IEEE 754.
+* **RNF-002 (Transacionalidade ACID):** Operações de baixa de títulos, transferências e estornos devem executar dentro de transações atômicas de banco de dados (`BEGIN` / `COMMIT` / `ROLLBACK`).
+* **RNF-003 (Auditoria Imutável):** Todas as operações de criação, edição, baixa e cancelamento devem gravar um registro em tabela de `AuditLog` contendo `user_id`, `timestamp`, `ip_address`, `action`, `old_payload` (JSON) e `new_payload` (JSON).
+* **RNF-004 (Idempotência):** Endpoints de criação de lançamentos, baixas e webhooks bancários devem exigir uma chave `Idempotency-Key` no cabeçalho HTTP para impedir duplicidade em caso de retentativas de rede.
+
+---
+
+## 📁 `docs/04-regras-negocio.md`
+
+### RN-FIN-001 — Cálculo do Valor Líquido e Baixa de Título
+
+* Quando ocorre:No registro ou liquidação (baixa) de qualquer título (Conta a Pagar ou a Receber).
+* **Fórmula obrigatória:**
+
+$$\text{Valor Líquido} = \text{Valor Original} + \text{Juros} + \text{Multa} - \text{Descontos} - \text{Retenções Impostos}$$
+
+
+* **Condições e Validações:**
+1. Nenhum dos componentes ($\text{Valor Original}$, $\text{Juros}$, $\text{Multa}$, $\text{Descontos}$) pode ser negativo.
+2. O $\text{Valor Líquido}$ deve ser estritamente maior que zero ($> 0,00$).
+3. Se o valor pago for menor que o $\text{Valor Líquido}$ calculado, o sistema deve exigir que o usuário escolha entre:
+* **Baixa Parcial:** O título muda para o status `PARCIALMENTE_PAGO` e o sistema gera automaticamente um saldo residual aberto ou mantém o título aberto pelo valor restante.
+* **Desconto Concedido/Obtido:** A diferença é lançada automaticamente no campo $\text{Descontos}$, quitando o título integralmente (`PAGO`).
+
+
+
+
+
+### RN-FIN-002 — Validação de Rateio por Centro de Custo
+
+* **Quando ocorre:** Ao salvar um título que possua rateio entre múltiplos Centros de Custo.
+* **Regra:** A soma dos valores alocados nos itens de rateio deve ser exatamente igual ao $\text{Valor Original}$ do título ($\sum \text{Valor Rateio}_i = \text{Valor Original}$), e a soma dos percentuais deve fechar em $100,00\%$.
+* **Exceção:** Caso haja dízima periódica (ex: divisão de R$ 100,00 em 3 centros de custo), a diferença de centavos (R$ 0,01) deve ser alocada automaticamente na última linha do rateio.
+
+### RN-FIN-003 — Fechamento de Período Contábil/Financeiro
+
+* **Quando ocorre:** Sempre que um usuário tentar criar, editar, baixar ou estornar um lançamento ou movimentação.
+* **Regra:** O sistema possui uma data parametrizável chamada `DATA_FECHAMENTO_FINANCEIRO`. Nenhuma movimentação com `data_competencia` ou `data_liquidacao` menor ou igual à `DATA_FECHAMENTO_FINANCEIRO` pode ser inserida ou alterada.
+* **Exceção:** Apenas usuários com a permissão explícita `REABRIR_PERIODO_FINANCEIRO` podem alterar a data de fechamento mediante justificativa gravada no log de auditoria.
+
+### RN-FIN-004 — Conciliação e Bloqueio de Alteração
+
+* **Quando ocorre:** Ao tentar editar ou excluir uma movimentação financeira já conciliada com um extrato bancário.
+* **Regra:** Movimentações vinculadas a uma linha de extrato bancário (`conciliado = true`) são bloqueadas para edição de valor, data ou conta bancária. Para corrigir um lançamento conciliado incorretamente, o usuário deve primeiro executar a ação **Desconciliar** e, em seguida, realizar o **Estorno**.
+
+---
+
+## 📁 `docs/05-arquitetura.md` (SDD)
+
+### 1. Stack Tecnológica Recomendada (Amigável para IA e Tipagem Forte)
+
+* **Linguagem Base:** TypeScript (Strict Mode ativado em 100% do projeto) ou Java 21 (Spring Boot 3). *Abaixo detalhamos o padrão Modular Monolith em Node.js/TypeScript pela facilidade de geração por IA, facilmente adaptável.*
+* **Backend:** NestJS (Arquitetura Hexagonal / Clean Architecture simplificada).
+* **ORM & Banco de Dados:** PostgreSQL 16 + Prisma ORM (ou TypeORM) com suporte nativo a transações interativas e tipos `Decimal`.
+* **Filas e Jobs Assíncronos:** Redis + BullMQ (para processamento de arquivos OFX, geração de títulos recorrentes, envio de boletos/PIX e alertas de vencimento).
+* **Frontend:** Next.js (App Router), TailwindCSS, Shadcn/UI, TanStack Table (tabelas financeiras densas) e React Hook Form + Zod (validação compartilhada com o backend).
+
+### 2. Organização Modular do Backend
+
+```text
+src/
+├── common/                  # Guards, Interceptors de Auditoria, Tratamento de Erros, Value Objects (Money)
+├── modules/
+│   ├── iam/                 # Autenticação, Usuários, Perfis (RBAC)
+│   ├── core-catalog/        # Parceiros (Clientes/Fornecedores), Plano de Contas, Centros de Custo
+│   ├── accounts-payable/    # Contas a Pagar, Aprovações de Pagamento
+│   ├── accounts-receivable/ # Contas a Receber, Régua de Cobrança
+│   ├── treasury/            # Contas Bancárias, Movimentações, Transferências, Fechamento de Caixa
+│   ├── reconciliation/      # Importação OFX, Motor de Matching, Conciliação
+│   └── reporting/           # Queries otimizadas (CQRS leve) para DRE e Fluxo de Caixa
+
+```
+
+---
+
+## 📁 `docs/06-modelagem-dados.md`
+
+### Diagrama Entidade-Relacionamento (Mermaid)
+
+Salve também em `diagrams/database.mmd`:
+
+```mermaid
+erDiagram
+    CHART_OF_ACCOUNTS ||--o{ CHART_OF_ACCOUNTS : "parent_id"
+    CHART_OF_ACCOUNTS ||--o{ FINANCIAL_ENTRY : "classifica"
+    COST_CENTER ||--o{ ENTRY_ALLOCATION : "recebe rateio"
+    PARTNER ||--o{ FINANCIAL_ENTRY : "vinculado a"
+    BANK_ACCOUNT ||--o{ ACCOUNT_TRANSACTION : "registra"
+    FINANCIAL_ENTRY ||--o{ ENTRY_INSTALLMENT : "divide-se em"
+    FINANCIAL_ENTRY ||--|{ ENTRY_ALLOCATION : "possui rateio"
+    ENTRY_INSTALLMENT ||--o{ SETTLEMENT : "baixa/liquida"
+    SETTLEMENT ||--|| ACCOUNT_TRANSACTION : "gera movimento"
+    BANK_STATEMENT_LINE ||--o| ACCOUNT_TRANSACTION : "concilia com"
+
+    CHART_OF_ACCOUNTS {
+        uuid id PK
+        uuid parent_id FK
+        string code "Ex: 1.01.001"
+        string name
+        enum type "REVENUE | EXPENSE | ASSET | LIABILITY | TRANSFER"
+        boolean is_analytical "Apenas analíticas recebem lançamentos"
+        boolean active
+    }
+
+    COST_CENTER {
+        uuid id PK
+        string code
+        string name
+        boolean active
+    }
+
+    PARTNER {
+        uuid id PK
+        string document "CPF ou CNPJ (Único)"
+        string legal_name
+        string trade_name
+        enum roles "CUSTOMER | SUPPLIER | EMPLOYEE | BOTH"
+        string pix_key
+    }
+
+    BANK_ACCOUNT {
+        uuid id PK
+        string name
+        string bank_code
+        string agency
+        string account_number
+        decimal initial_balance "DECIMAL(15,2)"
+        date initial_balance_date
+        decimal current_balance "DECIMAL(15,2)"
+    }
+
+    FINANCIAL_ENTRY {
+        uuid id PK
+        enum direction "PAYABLE | RECEIVABLE"
+        uuid partner_id FK
+        uuid chart_of_account_id FK
+        string competence_date "YYYY-MM-DD"
+        string document_number "Nota Fiscal / Contrato"
+        string description
+        decimal total_amount "DECIMAL(15,2)"
+        enum status "DRAFT | OPEN | PARTIAL | PAID | CANCELED"
+    }
+
+    ENTRY_ALLOCATION {
+        uuid id PK
+        uuid financial_entry_id FK
+        uuid cost_center_id FK
+        decimal percentage "DECIMAL(5,2)"
+        decimal amount "DECIMAL(15,2)"
+    }
+
+    ENTRY_INSTALLMENT {
+        uuid id PK
+        uuid financial_entry_id FK
+        int installment_number
+        date due_date
+        decimal original_amount "DECIMAL(15,2)"
+        decimal balance_amount "DECIMAL(15,2) - Saldo em aberto"
+        enum status "PENDING | OVERDUE | PARTIAL | PAID | CANCELED"
+    }
+
+    SETTLEMENT {
+        uuid id PK
+        uuid installment_id FK
+        uuid bank_account_id FK
+        date settlement_date
+        decimal paid_principal "DECIMAL(15,2)"
+        decimal interest_amount "DECIMAL(15,2)"
+        decimal fine_amount "DECIMAL(15,2)"
+        decimal discount_amount "DECIMAL(15,2)"
+        decimal net_amount "DECIMAL(15,2)"
+        string payment_method "PIX | BOLETO | TED | CARD | CASH"
+    }
+
+    ACCOUNT_TRANSACTION {
+        uuid id PK
+        uuid bank_account_id FK
+        uuid settlement_id FK "Nullable (p/ tarifas avulsas ou transferências)"
+        uuid transfer_pair_id FK "Nullable (vincula débito e crédito de transferência)"
+        enum type "CREDIT | DEBIT"
+        date transaction_date
+        decimal amount "DECIMAL(15,2)"
+        decimal balance_after "DECIMAL(15,2)"
+        boolean is_reconciled
+        boolean is_reversal
+    }
+
+    BANK_STATEMENT_LINE {
+        uuid id PK
+        uuid bank_account_id FK
+        string fitid "ID único da transação no banco/OFX"
+        date posted_date
+        decimal amount "DECIMAL(15,2)"
+        string memo
+        enum status "PENDING | MATCHED | IGNORED"
+    }
+
+```
+
+---
+
+## 📁 `docs/07-processos-negocio.md` (Fluxos Operacionais)
+
+Salve o diagrama também em `diagrams/business-processes.mmd`:
+
+```mermaid
+flowchart TD
+    subgraph Contas a Pagar e Receber
+        A[Emissão/Recebimento de NF ou Contrato] --> B[Criar Lançamento Financeiro - Competência]
+        B --> C{Possui Rateio?}
+        C -- Sim --> D[Alocar % por Centro de Custo]
+        C -- Não --> E[Alocar 100% no Centro Padrão]
+        D --> F[Gerar Parcelas - Vencimentos]
+        E --> F
+    end
+
+    subgraph Tesouraria e Liquidação
+        F --> G{Chegou o Vencimento / Pagamento?}
+        G -- Sim --> H[Registrar Baixa - Settlement]
+        H --> I[Calcular Juros, Multa e Descontos]
+        I --> J[Gerar Movimentação Bancária - Regime de Caixa]
+        J --> K[Atualizar Saldo da Conta Bancária]
+    end
+
+    subgraph Conciliação Bancária
+        L[Importar Extrato OFX / Webhook Banco] --> M[Ler Linhas do Extrato - FITID]
+        M --> N{Existe Movimentação com mesmo Valor e Data +-2 dias?}
+        N -- Sim --> O[Sugerir Match Automático]
+        N -- Não --> P[Criar Novo Lançamento ou Baixar Título em Aberto]
+        O --> Q[Confirmar Conciliação e Bloquear Edição]
+        P --> Q
+    end
+
+```
+
+---
+
+## 📁 `docs/08-seguranca-e-auditoria.md`
+
+### Matriz de Controle de Acesso Baseado em Papéis (RBAC)
+
+| Operação / Funcionalidade | Analista Financeiro Jr. | Analista Financeiro Sr. / Tesoureiro | Gestor Financeiro (CFO) | Auditor / Contador |
+| --- | --- | --- | --- | --- |
+| Cadastrar Títulos (AP/AR) | ✅ | ✅ | ✅ | ❌ (Leitura) |
+| Baixar Títulos (Liquidar) | ❌ | ✅ | ✅ | ❌ |
+| Aprovar Pagamentos > Limite | ❌ | ❌ | ✅ | ❌ |
+| Realizar Conciliação Bancária | ❌ | ✅ | ✅ | ❌ |
+| Estornar Movimentação | ❌ | ✅ | ✅ | ❌ |
+| Fechar / Reabrir Período Contábil | ❌ | ❌ | ✅ | ❌ |
+| Visualizar DRE, Fluxo e Auditoria | ❌ | Parcial (Fluxo) | ✅ (Completo) | ✅ (Completo) |
+
+---
+
+## 📁 `ai-instructions/CODING_STANDARDS.md`
+
+```markdown
+# Padrões de Código Obrigatórios para a IA — FinCore ERP
+
+1. **Manipulação Monetária (REGRA CRÍTICA):**
+   - NUNCA utilize `number` nativo do JavaScript/TypeScript ou `float`/`double` para aritmética financeira.
+   - Utilize sempre um Value Object `Money` encapsulando `decimal.js` (configurado com `ROUND_HALF_UP` e 2 casas decimais) ou trabalhe exclusivamente com inteiros representando centavos (`bigint` / `integer`) na camada de aplicação, convertendo para `DECIMAL(15,2)` no banco.
+
+2. **Operações de Banco de Dados:**
+   - Qualquer caso de uso que altere mais de uma tabela (ex: `Settlement` + `EntryInstallment` + `AccountTransaction` + `BankAccount.current_balance`) DEVE obrigatoriamente ser envelopado em uma transação de banco de dados (`prisma.$transaction`).
+   - Utilize *Optimistic Locking* (campo `version` inteiro incrementado a cada update) nas tabelas `BANK_ACCOUNT` e `ENTRY_INSTALLMENT` para evitar condições de corrida (*race conditions*) em baixas simultâneas.
+
+3. **Deleção Lógica e Imutabilidade:**
+   - É proibido utilizar `DELETE FROM` nas tabelas `FINANCIAL_ENTRY`, `ENTRY_INSTALLMENT`, `SETTLEMENT` e `ACCOUNT_TRANSACTION`.
+   - Títulos não pagos podem mudar para o status `CANCELED`.
+   - Movimentações já liquidadas (`ACCOUNT_TRANSACTION`) só podem ser anuladas criando-se um novo registro com `type` inverso e `is_reversal = true`.
+
+4. **Datas e Fusos Horários:**
+   - Datas puras de negócio (`competence_date`, `due_date`, `settlement_date`) devem ser armazenadas como `DATE` (`YYYY-MM-DD`) sem conversão de fuso horário para evitar que `2026-10-31T00:00:00Z` vire `2026-10-30` no fuso `-03:00`.
+   - Timestamps de auditoria (`created_at`, `updated_at`) devem ser armazenados em `TIMESTAMPTZ` (UTC).
+
+```
+
+---
+
+## 📁 `ai-instructions/DEVELOPMENT_WORKFLOW.md`
+
+Para que a IA construa o sistema sem se perder ou gerar código quebrado, siga este roteiro de implementação em **5 Fases Sequenciais** (solicite à IA uma fase por vez):
+
+* **Fase 1 — Fundação e Banco de Dados:** Configurar projeto, banco PostgreSQL, migrações com todas as tabelas do documento `06-modelagem-dados.md`, classe utilitária `Money`, autenticação JWT e interceptor de `AuditLog`.
+* **Fase 2 — Cadastros Base (Core Catalog):** Implementar CRUDs completos e testes de integração para Plano de Contas (validando que apenas contas analíticas aceitam lançamentos), Centros de Custo, Parceiros (validação de CPF/CNPJ) e Contas Bancárias.
+* **Fase 3 — Motor de Contas a Pagar e Receber:** Implementar criação de lançamentos, geração automática de parcelas, validação de rateio por centro de custo (`RN-FIN-002`) e listagem com filtros avançados.
+* **Fase 4 — Tesouraria e Liquidação (Baixas):** Implementar o caso de uso transacional de baixa total/parcial (`RN-FIN-001`), transferências entre contas (`RF-007`), atualização atômica de saldo bancário, estornos e bloqueio por data de fechamento (`RN-FIN-003`).
+* **Fase 5 — Conciliação Bancária e Relatórios (DRE / Fluxo de Caixa):** Implementar parser de arquivos `.OFX`, algoritmo de sugestão de pareamento (`RF-008`), query agregada de Fluxo de Caixa Diário e query hierárquica do DRE (Regime de Caixa e Competência).

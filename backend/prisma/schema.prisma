@@ -1,0 +1,553 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum PayableTitleStatus {
+  OPEN
+  PARTIALLY_SETTLED
+  SETTLED
+  RENEGOTIATED
+  CANCELED
+  EXCLUDED
+  NEGOTIATION_CANCELED
+}
+
+enum PayableTitleType {
+  EFFECTIVE
+  FORECAST
+}
+
+enum ReceivableTitleStatus {
+  OPEN
+  PARTIALLY_SETTLED
+  SETTLED
+  RENEGOTIATED
+  CANCELED
+}
+
+enum ReceivableTitleType {
+  EFFECTIVE
+  FORECAST
+}
+
+enum AccountMovementType {
+  OPENING_BALANCE
+  PAYABLE_SETTLEMENT
+  PAYABLE_REVERSAL
+  RECEIVABLE_SETTLEMENT
+  RECEIVABLE_REVERSAL
+}
+
+enum FinancialCategoryNature {
+  CREDORA
+  DEVEDORA
+}
+
+enum PersonType {
+  INDIVIDUAL
+  LEGAL_ENTITY
+}
+
+model Company {
+  id          String      @id @default(uuid()) @db.Uuid
+  name        String
+  slug        String      @unique
+  active      Boolean     @default(true)
+  createdAt   DateTime    @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime    @updatedAt @db.Timestamptz(6)
+  memberships Membership[]
+  sessions    Session[]
+  auditLogs   AuditLog[]
+  suppliers   Supplier[]
+  stores      Store[]
+  holdings    Holding[]
+  categories  FinancialCategory[]
+  documentSpecies DocumentSpecies[]
+  agents      Agent[]
+  origins     PayableOrigin[]
+  financialAccounts FinancialAccount[]
+  payableTitles PayableTitle[]
+  payableSettlements PayableSettlement[]
+  payableReversals PayableReversal[]
+  receivableCustomers Customer[]
+  receivableTitles ReceivableTitle[]
+  receivableSettlements ReceivableSettlement[]
+  receivableReversals ReceivableReversal[]
+  accountMovements AccountMovement[]
+
+  @@index([active])
+}
+
+model User {
+  id           String       @id @default(uuid()) @db.Uuid
+  email        String       @unique
+  name         String
+  passwordHash String
+  active       Boolean      @default(true)
+  createdAt    DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt    DateTime     @updatedAt @db.Timestamptz(6)
+  memberships  Membership[]
+  sessions     Session[]
+  auditLogs    AuditLog[]
+  createdPayableTitles PayableTitle[] @relation("PayableTitleCreator")
+  updatedPayableTitles PayableTitle[] @relation("PayableTitleUpdater")
+  payableSettlements PayableSettlement[]
+  payableReversals PayableReversal[]
+  createdReceivableTitles ReceivableTitle[] @relation("ReceivableTitleCreator")
+  updatedReceivableTitles ReceivableTitle[] @relation("ReceivableTitleUpdater")
+  receivableSettlements ReceivableSettlement[]
+  receivableReversals ReceivableReversal[]
+  accountMovements AccountMovement[]
+
+  @@index([active])
+}
+
+model Membership {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  userId    String   @db.Uuid
+  roleId    String   @db.Uuid
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+  role      Role     @relation(fields: [roleId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, userId])
+  @@index([userId, active])
+  @@index([companyId, active])
+}
+
+model Role {
+  id          String           @id @default(uuid()) @db.Uuid
+  key         String           @unique
+  name        String
+  description String
+  memberships Membership[]
+  permissions RolePermission[]
+}
+
+model Permission {
+  key         String           @id
+  description String
+  roles       RolePermission[]
+}
+
+model RolePermission {
+  roleId         String     @db.Uuid
+  permissionKey  String
+  role           Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission     Permission @relation(fields: [permissionKey], references: [key], onDelete: Restrict)
+
+  @@id([roleId, permissionKey])
+  @@index([permissionKey])
+}
+
+model Session {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @db.Uuid
+  companyId  String    @db.Uuid
+  tokenHash  String    @unique
+  createdAt  DateTime  @default(now()) @db.Timestamptz(6)
+  expiresAt  DateTime  @db.Timestamptz(6)
+  revokedAt  DateTime? @db.Timestamptz(6)
+  lastSeenAt DateTime  @default(now()) @db.Timestamptz(6)
+  userAgent  String?
+  ipAddress  String?
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  company    Company   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@index([userId, expiresAt])
+  @@index([companyId, expiresAt])
+  @@index([expiresAt])
+}
+
+model AuditLog {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  actorId   String?  @db.Uuid
+  action    String
+  entity    String
+  entityId  String?
+  metadata  Json?
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  actor     User?    @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt])
+  @@index([actorId, createdAt])
+  @@index([entity, entityId])
+}
+
+model Supplier {
+  id        String         @id @default(uuid()) @db.Uuid
+  companyId String         @db.Uuid
+  name      String
+  active    Boolean        @default(true)
+  createdAt DateTime       @default(now()) @db.Timestamptz(6)
+  company   Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  titles    PayableTitle[]
+
+  @@unique([companyId, name])
+  @@unique([companyId, id])
+  @@index([companyId, active])
+  @@map("PayableSupplier")
+}
+
+model Holding {
+  id              String   @id @default(uuid()) @db.Uuid
+  companyId       String   @db.Uuid
+  cnpjRoot        String   @db.Char(8)
+  legalName       String   @db.VarChar(160)
+  taxRegime       String   @default("LUCRO REAL") @db.VarChar(40)
+  active          Boolean  @default(true)
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(6)
+  company         Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  stores          Store[]
+
+  @@unique([companyId, id])
+  @@index([companyId, active])
+}
+
+model Store {
+  id        String         @id @default(uuid()) @db.Uuid
+  companyId String         @db.Uuid
+  holdingId String?        @db.Uuid
+  name      String
+  active    Boolean        @default(true)
+  createdAt DateTime       @default(now()) @db.Timestamptz(6)
+  company   Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  holding   Holding?       @relation(fields: [companyId, holdingId], references: [companyId, id], onDelete: Restrict)
+  titles    PayableTitle[]
+  receivableTitles ReceivableTitle[]
+
+  @@unique([companyId, name])
+  @@unique([companyId, id])
+  @@index([companyId, active])
+  @@index([companyId, holdingId])
+  @@map("PayableStore")
+}
+
+model FinancialCategory {
+  id        String         @id @default(uuid()) @db.Uuid
+  companyId String         @db.Uuid
+  parentId  String?        @db.Uuid
+  name      String
+  nature    FinancialCategoryNature @default(DEVEDORA)
+  active    Boolean        @default(true)
+  createdAt DateTime       @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
+  company   Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  titles    PayableTitle[]
+  receivableTitles ReceivableTitle[]
+  parent    FinancialCategory?  @relation("FinancialCategoryTree", fields: [companyId, parentId], references: [companyId, id], onDelete: Restrict)
+  children  FinancialCategory[] @relation("FinancialCategoryTree")
+
+  @@unique([companyId, name, nature])
+  @@unique([companyId, id])
+  @@index([companyId, active])
+  @@index([companyId, parentId])
+  @@map("PayableCategory")
+}
+
+model DocumentSpecies {
+  id        String         @id @default(uuid()) @db.Uuid
+  companyId String         @db.Uuid
+  name      String
+  active    Boolean        @default(true)
+  createdAt DateTime       @default(now()) @db.Timestamptz(6)
+  company   Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  titles    PayableTitle[]
+  receivableTitles ReceivableTitle[]
+
+  @@unique([companyId, name])
+  @@unique([companyId, id])
+  @@index([companyId, active])
+  @@map("PayableDocumentSpecies")
+}
+
+model Agent {
+  id          String     @id @default(uuid()) @db.Uuid
+  companyId   String     @db.Uuid
+  name        String     @db.VarChar(160)
+  personType  PersonType?
+  taxDocument String?    @db.VarChar(14)
+  active      Boolean    @default(true)
+  createdAt   DateTime   @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime   @default(now()) @updatedAt @db.Timestamptz(6)
+  company     Company    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  payableTitles PayableTitle[]
+  receivableTitles ReceivableTitle[]
+
+  @@unique([companyId, name])
+  @@unique([companyId, id])
+  @@index([companyId, active])
+}
+
+model PayableOrigin {
+  id        String         @id @default(uuid()) @db.Uuid
+  companyId String         @db.Uuid
+  name      String
+  active    Boolean        @default(true)
+  createdAt DateTime       @default(now()) @db.Timestamptz(6)
+  company   Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  titles    PayableTitle[]
+
+  @@unique([companyId, name])
+  @@unique([companyId, id])
+  @@index([companyId, active])
+}
+
+model FinancialAccount {
+  id             String            @id @default(uuid()) @db.Uuid
+  companyId      String            @db.Uuid
+  name           String
+  openingDate    DateTime          @db.Date
+  active         Boolean           @default(true)
+  createdAt      DateTime          @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime          @updatedAt @db.Timestamptz(6)
+  company        Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  movements      AccountMovement[]
+  settlements    PayableSettlement[]
+  receivableSettlements ReceivableSettlement[]
+
+  @@unique([companyId, name])
+  @@unique([companyId, id])
+  @@index([companyId, active])
+}
+
+model PayableTitle {
+  id                    String                   @id @default(uuid()) @db.Uuid
+  companyId             String                   @db.Uuid
+  documentNumber        String
+  activeDocumentKey     String?
+  description           String
+  type                  PayableTitleType         @default(EFFECTIVE)
+  status                PayableTitleStatus       @default(OPEN)
+  issuedAt              DateTime                 @db.Date
+  competenceAt          DateTime                 @db.Date
+  dueAt                 DateTime                 @db.Date
+  nominalAmount         Decimal                  @db.Decimal(15, 2)
+  nfAccessKey           String?
+  supplierId            String                   @db.Uuid
+  storeId               String?                  @db.Uuid
+  categoryId            String                   @db.Uuid
+  documentSpeciesId     String?                  @db.Uuid
+  originId              String?                  @db.Uuid
+  lastSettlementAt      DateTime?                @db.Date
+  replacesTitleId       String?                  @db.Uuid
+  createdById           String                   @db.Uuid
+  updatedById           String                   @db.Uuid
+  createdAt             DateTime                 @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime                 @updatedAt @db.Timestamptz(6)
+  company               Company                  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  agentId               String?                  @db.Uuid
+  supplier              Supplier                 @relation(fields: [companyId, supplierId], references: [companyId, id], onDelete: Restrict)
+  store                 Store?                   @relation(fields: [companyId, storeId], references: [companyId, id], onDelete: Restrict)
+  agent                 Agent?                   @relation(fields: [companyId, agentId], references: [companyId, id], onDelete: Restrict)
+  category              FinancialCategory        @relation(fields: [companyId, categoryId], references: [companyId, id], onDelete: Restrict)
+  documentSpecies       DocumentSpecies?         @relation(fields: [companyId, documentSpeciesId], references: [companyId, id], onDelete: Restrict)
+  origin                PayableOrigin?           @relation(fields: [companyId, originId], references: [companyId, id], onDelete: Restrict)
+  createdBy             User                     @relation("PayableTitleCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy             User                     @relation("PayableTitleUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  settlements           PayableSettlement[]
+  replacesTitle         PayableTitle?            @relation("PayableRenegotiation", fields: [companyId, replacesTitleId], references: [companyId, id], onDelete: Restrict)
+  replacementTitle      PayableTitle?            @relation("PayableRenegotiation")
+
+  @@unique([companyId, activeDocumentKey])
+  @@unique([companyId, id])
+  @@unique([companyId, replacesTitleId])
+  @@index([companyId, status, dueAt])
+  @@index([companyId, issuedAt])
+  @@index([companyId, competenceAt])
+  @@index([companyId, lastSettlementAt])
+  @@index([companyId, supplierId])
+  @@index([companyId, storeId])
+  @@index([companyId, agentId])
+  @@index([companyId, categoryId])
+}
+
+model PayableSettlement {
+  id             String             @id @default(uuid()) @db.Uuid
+  companyId      String             @db.Uuid
+  titleId        String             @db.Uuid
+  accountId      String             @db.Uuid
+  paymentDate    DateTime           @db.Date
+  paymentMethod  String
+  amount         Decimal            @db.Decimal(15, 2)
+  additions      Decimal            @default(0) @db.Decimal(15, 2)
+  fine           Decimal            @default(0) @db.Decimal(15, 2)
+  interest       Decimal            @default(0) @db.Decimal(15, 2)
+  discount       Decimal            @default(0) @db.Decimal(15, 2)
+  remainingAfter Decimal            @db.Decimal(15, 2)
+  idempotencyKey String
+  createdById    String             @db.Uuid
+  createdAt      DateTime           @default(now()) @db.Timestamptz(6)
+  company        Company            @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  title          PayableTitle       @relation(fields: [companyId, titleId], references: [companyId, id], onDelete: Restrict)
+  account        FinancialAccount   @relation(fields: [companyId, accountId], references: [companyId, id], onDelete: Restrict)
+  createdBy      User               @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  reversal       PayableReversal?
+
+  @@unique([companyId, idempotencyKey])
+  @@unique([companyId, id])
+  @@index([companyId, titleId, paymentDate])
+  @@index([companyId, accountId, paymentDate])
+}
+
+model PayableReversal {
+  id             String           @id @default(uuid()) @db.Uuid
+  companyId      String           @db.Uuid
+  settlementId   String           @db.Uuid
+  reason         String
+  idempotencyKey String
+  createdById    String           @db.Uuid
+  createdAt      DateTime         @default(now()) @db.Timestamptz(6)
+  company        Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  settlement     PayableSettlement @relation(fields: [companyId, settlementId], references: [companyId, id], onDelete: Restrict)
+  createdBy      User             @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, idempotencyKey])
+  @@unique([companyId, settlementId])
+  @@index([companyId, createdAt])
+}
+
+model AccountMovement {
+  id             String              @id @default(uuid()) @db.Uuid
+  companyId      String              @db.Uuid
+  accountId      String              @db.Uuid
+  type           AccountMovementType
+  amount         Decimal             @db.Decimal(15, 2)
+  movementDate   DateTime            @db.Date
+  sourceId       String
+  idempotencyKey String?
+  createdById    String              @db.Uuid
+  createdAt      DateTime            @default(now()) @db.Timestamptz(6)
+  company        Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  account        FinancialAccount    @relation(fields: [companyId, accountId], references: [companyId, id], onDelete: Restrict)
+  createdBy      User                @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, type, sourceId])
+  @@unique([companyId, idempotencyKey])
+  @@index([companyId, accountId, movementDate])
+}
+
+model Customer {
+  id         String            @id @default(uuid()) @db.Uuid
+  companyId  String            @db.Uuid
+  code       String
+  name       String
+  personType PersonType?
+  taxDocument String?          @db.VarChar(14)
+  holdingName String?
+  active     Boolean           @default(true)
+  createdAt  DateTime          @default(now()) @db.Timestamptz(6)
+  updatedAt  DateTime          @default(now()) @updatedAt @db.Timestamptz(6)
+  company    Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  titles     ReceivableTitle[]
+
+  @@unique([companyId, code])
+  @@unique([companyId, id])
+  @@index([companyId, name])
+  @@index([companyId, holdingName])
+  @@map("ReceivableCustomer")
+}
+
+model ReceivableTitle {
+  id                   String                  @id @default(uuid()) @db.Uuid
+  companyId            String                  @db.Uuid
+  documentNumber       String
+  activeDocumentKey    String?
+  description          String
+  type                 ReceivableTitleType     @default(EFFECTIVE)
+  status               ReceivableTitleStatus   @default(OPEN)
+  issuedAt             DateTime                @db.Date
+  competenceAt         DateTime                @db.Date
+  dueAt                DateTime                @db.Date
+  nominalAmount        Decimal                 @db.Decimal(15, 2)
+  customerId           String                  @db.Uuid
+  storeId              String?                 @db.Uuid
+  agentId              String?                 @db.Uuid
+  categoryId           String                  @db.Uuid
+  documentSpeciesId    String?                 @db.Uuid
+  costCenterName       String?
+  documentOriginName   String?
+  ourNumber            String?
+  notes                String?
+  lastSettlementAt     DateTime?               @db.Date
+  replacesTitleId      String?                 @db.Uuid
+  createdById          String                  @db.Uuid
+  updatedById          String                  @db.Uuid
+  createdAt            DateTime                @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime                @updatedAt @db.Timestamptz(6)
+  company              Company                 @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  customer             Customer                @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict)
+  store                Store?                  @relation(fields: [companyId, storeId], references: [companyId, id], onDelete: Restrict)
+  agent                Agent?                  @relation(fields: [companyId, agentId], references: [companyId, id], onDelete: Restrict)
+  category             FinancialCategory       @relation(fields: [companyId, categoryId], references: [companyId, id], onDelete: Restrict)
+  documentSpecies      DocumentSpecies?        @relation(fields: [companyId, documentSpeciesId], references: [companyId, id], onDelete: Restrict)
+  createdBy            User                    @relation("ReceivableTitleCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy            User                    @relation("ReceivableTitleUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  settlements          ReceivableSettlement[]
+  replacesTitle        ReceivableTitle?        @relation("ReceivableRenegotiation", fields: [companyId, replacesTitleId], references: [companyId, id], onDelete: Restrict)
+  replacementTitle     ReceivableTitle?        @relation("ReceivableRenegotiation")
+
+  @@unique([companyId, activeDocumentKey])
+  @@unique([companyId, id])
+  @@unique([companyId, replacesTitleId])
+  @@index([companyId, status, dueAt])
+  @@index([companyId, issuedAt])
+  @@index([companyId, customerId])
+  @@index([companyId, agentId])
+  @@index([companyId, storeId])
+  @@index([companyId, categoryId])
+  @@index([companyId, documentSpeciesId])
+  @@index([companyId, costCenterName])
+  @@index([companyId, lastSettlementAt])
+}
+
+model ReceivableSettlement {
+  id             String               @id @default(uuid()) @db.Uuid
+  companyId      String               @db.Uuid
+  titleId        String               @db.Uuid
+  accountId      String               @db.Uuid
+  paymentDate    DateTime             @db.Date
+  paymentMethod  String
+  amount         Decimal              @db.Decimal(15, 2)
+  remainingAfter Decimal              @db.Decimal(15, 2)
+  idempotencyKey String
+  createdById    String               @db.Uuid
+  createdAt      DateTime             @default(now()) @db.Timestamptz(6)
+  company        Company              @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  title          ReceivableTitle      @relation(fields: [companyId, titleId], references: [companyId, id], onDelete: Restrict)
+  account        FinancialAccount    @relation(fields: [companyId, accountId], references: [companyId, id], onDelete: Restrict)
+  createdBy      User                 @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  reversal       ReceivableReversal?
+
+  @@unique([companyId, idempotencyKey])
+  @@unique([companyId, id])
+  @@index([companyId, titleId, paymentDate])
+  @@index([companyId, accountId, paymentDate])
+}
+
+model ReceivableReversal {
+  id             String               @id @default(uuid()) @db.Uuid
+  companyId      String               @db.Uuid
+  settlementId   String               @db.Uuid
+  reason         String
+  idempotencyKey String
+  createdById    String               @db.Uuid
+  createdAt      DateTime             @default(now()) @db.Timestamptz(6)
+  company        Company              @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  settlement     ReceivableSettlement @relation(fields: [companyId, settlementId], references: [companyId, id], onDelete: Restrict)
+  createdBy      User                 @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, idempotencyKey])
+  @@unique([companyId, settlementId])
+  @@index([companyId, createdAt])
+}
