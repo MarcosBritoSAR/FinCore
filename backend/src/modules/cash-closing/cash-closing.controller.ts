@@ -21,12 +21,14 @@ import {
   declarationInputSchema,
   reopeningInputSchema,
   sangriaInputSchema,
+  cashSessionCreateSchema,
   type CashPointInput,
   type CashSessionInput,
   type ClosingCreateInput,
   type DeclarationInput,
   type ReopeningInput,
   type SangriaInput,
+  type CashSessionCreateInput,
 } from './cash-closing.dto';
 import { CashClosingService } from './cash-closing.service';
 
@@ -97,6 +99,16 @@ export class CashClosingController {
     @Query('lojaId') lojaId: string,
   ) {
     return this.service.matrix(auth, data, lojaId);
+  }
+
+  @Post('sessions/:closingId')
+  @RequirePermissions('cash_closing:manage')
+  createSession(
+    @CurrentAuth() auth: AuthContext,
+    @Param('closingId', new ParseUUIDPipe()) closingId: string,
+    @Body(new ZodValidationPipe(cashSessionCreateSchema)) input: CashSessionCreateInput,
+  ) {
+    return this.service.createSession(auth, closingId, input);
   }
 
   @Patch('sessions/:closingId/:sessionId')

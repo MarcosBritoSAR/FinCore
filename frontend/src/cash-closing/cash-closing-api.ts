@@ -34,7 +34,7 @@ export interface CashMatrix {
   fechamentoDiarioId: string;
   lojaId: string;
   status: 'ABERTO' | 'EM_CONFERENCIA' | 'CONSOLIDADO_FINANCEIRO';
-  colunasCaixas: Array<{ sessaoId: string; pontoCaixaId: string; nomeCaixa: string; operador: string | null; semMovimento: boolean }>;
+  colunasCaixas: Array<{ sessaoId: string; pontoCaixaId: string; nomeCaixa: string; operador: string | null; identificadorTurno: string; semMovimento: boolean }>;
   linhasMeiosEntrada: Array<{
     meioEntradaId: string;
     nome: string;
@@ -51,6 +51,35 @@ export interface CashMatrix {
     totalEntradasCaixa: string;
     totalCarteiraPrazo: string;
     faturamentoBrutoGeral: string;
+    totalDinheiro?: string;
+    totalCartoes?: string;
+    totalPix?: string;
+    totalVales?: string;
+    crediario?: string;
+    faturamentoTotalDia?: string;
+  };
+  relatorioGeralDia?: {
+    porCaixa: Array<{
+      sessaoId: string;
+      nomeCaixa: string;
+      operador: string;
+      sangrias: string;
+      fechamentoEmEspecie: string;
+      debito: string;
+      credito: string;
+      pix: string;
+      valeAlimentacao: string;
+      crediario: string;
+      quebraSobra: string;
+    }>;
+    consolidado: {
+      totalDinheiro: string;
+      totalCartoes: string;
+      totalPix: string;
+      totalVales: string;
+      totalCrediario: string;
+      faturamentoTotalDia: string;
+    };
   };
 }
 
@@ -67,6 +96,8 @@ export const cashClosingApi = {
     apiClient.patch<CashPoint>(`/cash-closing/points/${id}`, input),
   reorderPoints: (lojaId: string, ids: string[]) =>
     apiClient.post<{ reordered: number }>(`/cash-closing/points/${lojaId}/reorder`, { ids }),
+  createSession: (closingId: string, input: { pontoCaixaId: string; operadorId?: string; identificadorTurno: string }) =>
+    apiClient.post<unknown>(`/cash-closing/sessions/${closingId}`, input),
   updateSession: (closingId: string, sessionId: string, input: Record<string, unknown>) =>
     apiClient.patch<unknown>(`/cash-closing/sessions/${closingId}/${sessionId}`, input),
   addSangria: (sessionId: string, input: Record<string, unknown>) =>

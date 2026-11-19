@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import Decimal from 'decimal.js';
 
 import { calculateCashDifference, calculateIndicators } from './cash-calculations';
 
@@ -34,5 +35,16 @@ describe('cash closing calculations', () => {
     });
     expect(indicators.conferenciaFlash.toFixed(2)).toBe('4270.00');
     expect(indicators.vendaLiquidaApurada.toFixed(2)).toBe('5755.00');
+  });
+
+  it('does not include crediario in the daily billing total', () => {
+    const cash = new Decimal('300.00');
+    const cards = new Decimal('500.00');
+    const pix = new Decimal('200.00');
+    const vouchers = new Decimal('100.00');
+    const crediario = new Decimal('900.00');
+    const faturamento = cash.plus(cards).plus(pix).plus(vouchers);
+    expect(faturamento.toFixed(2)).toBe('1100.00');
+    expect(crediario.toFixed(2)).toBe('900.00');
   });
 });

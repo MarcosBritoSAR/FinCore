@@ -49,9 +49,16 @@ export const reopeningInputSchema = z.object({
   justificativa: z.string().trim().min(5).max(500),
 });
 
+export const cashSessionCreateSchema = z.object({
+  pontoCaixaId: z.uuid(),
+  operadorId: z.uuid().optional(),
+  identificadorTurno: z.string().trim().min(1).max(60).default('UNICO'),
+});
+
 export type CashPointInput = z.infer<typeof cashPointInputSchema>;
 export type ClosingCreateInput = z.infer<typeof closingCreateSchema>;
 export type CashSessionInput = z.infer<typeof cashSessionInputSchema>;
 export type SangriaInput = z.infer<typeof sangriaInputSchema>;
 export type DeclarationInput = z.infer<typeof declarationInputSchema>;
 export type ReopeningInput = z.infer<typeof reopeningInputSchema>;
+export type CashSessionCreateInput = z.infer<typeof cashSessionCreateSchema>;

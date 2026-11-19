@@ -14,6 +14,57 @@ function money(value: string | number): string {
   return new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(Number(value));
 }
 
+function digitsToDecimal(value: string): string {
+  const digits = value.replace(/\D/g, '');
+  if (!digits) return '0.00';
+  return `${digits.slice(0, -2).replace(/^0+(?=\d)/, '') || '0'}.${digits.slice(-2).padStart(2, '0')}`;
+}
+
+function decimalToDigits(value: string | null | undefined): string {
+  if (!value) return '';
+  const normalized = new Decimal(value || '0').toFixed(2);
+  const [whole, cents] = normalized.split('.');
+  return `${whole.replace(/\D/g, '')}${cents}`;
+}
+
+function MoneyInput({
+  label,
+  value,
+  onSave,
+  disabled = false,
+}: {
+  label: string;
+  value: string;
+  onSave: (value: string) => void;
+  disabled?: boolean;
+}) {
+  const [draft, setDraft] = useState(decimalToDigits(value));
+  useEffect(() => setDraft(decimalToDigits(value)), [value]);
+
+  const display = draft
+    ? (() => {
+        const decimal = digitsToDecimal(draft);
+        const [whole, cents] = decimal.split('.');
+        return `${whole.replace(/\B(?=(\d{3})+(?!\d))/g, '.')},${cents}`;
+      })()
+    : '';
+
+  return (
+    <label>
+      {label}
+      <input
+        type="text"
+        inputMode="decimal"
+        value={display}
+        placeholder="0,00"
+        disabled={disabled}
+        onChange={(event) => setDraft(event.target.value.replace(/\D/g, ''))}
+        onBlur={() => onSave(digitsToDecimal(draft))}
+      />
+    </label>
+  );
+}
+
 export function CashClosingPage({ canManage, canReopen }: { canManage: boolean; canReopen: boolean }) {
   const [date, setDate] = useState(today());
   const [storeId, setStoreId] = useState('');
@@ -21,6 +72,12 @@ export function CashClosingPage({ canManage, canReopen }: { canManage: boolean; 
   const [matrix, setMatrix] = useState<CashMatrix | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const [points, setPoints] = useState<CashPoint[]>([]);
+  const [operators, setOperators] = useState<Array<{ id: string; name: string }>>([]);
+  const [selectedPointId, setSelectedPointId] = useState('');
+  const [selectedOperatorId, setSelectedOperatorId] = useState('');
+  const [turn, setTurn] = useState('UNICO');
+  const [reportOpen, setReportOpen] = useState(false);
 
   const load = useCallback(async () => {
     if (!storeId) return;
@@ -36,11 +93,14 @@ export function CashClosingPage({ canManage, canReopen }: { canManage: boolean; 
   }, [storeId, date]);
 
   useEffect(() => {
-    void cashClosingApi.options().then((options) => {
+    void cashClosingApi.options(storeId || undefined).then((options) => {
       setStores(options.stores);
-      if (options.stores[0]) setStoreId(options.stores[0].id);
+      setPoints(options.points);
+      setOperators(options.operators);
+      if (!storeId && options.stores[0]) setStoreId(options.stores[0].id);
+      if (!selectedPointId && options.points[0]) setSelectedPointId(options.points[0].id);
     }).catch((reason) => setError(reason instanceof Error ? reason.message : 'Não foi possível carregar as lojas.'));
-  }, []);
+  }, [storeId, selectedPointId]);
 
   useEffect(() => { void load(); }, [load]);
 
@@ -72,6 +132,57 @@ export function CashClosingPage({ canManage, canReopen }: { canManage: boolean; 
     await load();
   };
 
+  const addSession = async () => {
+    if (!matrix || !selectedPointId) return;
+    try {
+      await cashClosingApi.createSession(matrix.fechamentoDiarioId, {
+        pontoCaixaId: selectedPointId,
+        ...(selectedOperatorId ? { operadorId: selectedOperatorId } : {}),
+        identificadorTurno: turn,
+      });
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível adicionar o caixa.');
+    }
+  };
+
+  const saveSessionField = async (
+    sessionId: string,
+    field: 'suprimentoInicial' | 'fechamentoEmEspecie',
+    value: string,
+  ) => {
+    if (!matrix) return;
+    const indicator = matrix.indicadoresPorSessao[sessionId];
+    const payload = {
+      pontoCaixaId: matrix.colunasCaixas.find((item) => item.sessaoId === sessionId)?.pontoCaixaId,
+      identificadorTurno: matrix.colunasCaixas.find((item) => item.sessaoId === sessionId)?.identificadorTurno ?? 'UNICO',
+      semMovimento: false,
+      suprimentoInicial: field === 'suprimentoInicial' ? value : indicator?.suprimentoInicial ?? '0',
+      fechamentoEmEspecie: field === 'fechamentoEmEspecie' ? value : indicator?.fechamentoEmEspecie ?? '0',
+      justificativaDif: '',
+    };
+    try {
+      await cashClosingApi.updateSession(matrix.fechamentoDiarioId, sessionId, payload);
+      await load();
+    } catch (reason) {
+      const message = reason instanceof Error ? reason.message : '';
+      if (message.toLowerCase().includes('justificativa')) {
+        const justification = window.prompt('Informe a justificativa da sobra ou quebra:');
+        if (!justification || justification.trim().length < 5) {
+          setError('Justificativa obrigatória para saldo com sobra ou quebra.');
+          return;
+        }
+        await cashClosingApi.updateSession(matrix.fechamentoDiarioId, sessionId, {
+          ...payload,
+          justificativaDif: justification,
+        });
+        await load();
+      } else {
+        setError(message || 'Não foi possível salvar o fechamento do caixa.');
+      }
+    }
+  };
+
   return (
     <>
       <div className="page-head">
@@ -100,74 +211,156 @@ export function CashClosingPage({ canManage, canReopen }: { canManage: boolean; 
 
       {matrix && (
         <>
-          <div className="cash-matrix-wrap">
-            <table className="cash-matrix">
-              <thead>
-                <tr>
-                  <th>Modalidade</th>
-                  {matrix.colunasCaixas.map((column) => (
-                    <th key={column.sessaoId}>
-                      {column.nomeCaixa}<br/><small>{column.operador ?? 'Sem operador'}</small>
-                    </th>
-                  ))}
-                  <th>Total</th>
-                </tr>
-              </thead>
-              <tbody>
-                {matrix.linhasMeiosEntrada.map((method) => (
-                  <tr key={method.meioEntradaId}>
-                    <td>
-                      <div className="cash-method"><b>{method.nome}</b><small>{method.natureza}</small></div>
-                    </td>
-                    {matrix.colunasCaixas.map((column) => {
-                      const value = method.valoresPorSessao[column.sessaoId];
-                      return (
-                        <td key={column.sessaoId}>
-                          {method.controlaSangriaGaveta && (
-                            <small>Fechamento: {money(value?.fechamento ?? '0')}</small>
-                          )}
-                          <input
-                            aria-label={`${method.nome} - ${column.nomeCaixa}`}
-                            type="number"
-                            step="0.01"
-                            min="0"
-                            value={value?.valorTotal ?? '0.00'}
-                            disabled={!canManage || matrix.status === 'CONSOLIDADO_FINANCEIRO'}
-                            onBlur={(event) => void saveDeclaration(column.sessaoId, method.meioEntradaId, new Decimal(event.target.value || '0').toFixed(2))}
-                          />
-                        </td>
-                      );
-                    })}
-                    <td><b>{money(method.totalDiaModalidade)}</b></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          {canManage && matrix.status !== 'CONSOLIDADO_FINANCEIRO' && (
+            <div className="cash-add-session">
+              <label>Caixa
+                <select value={selectedPointId} onChange={(event) => setSelectedPointId(event.target.value)}>
+                  {points.map((point) => <option key={point.id} value={point.id}>{point.codigo} - {point.nome}</option>)}
+                </select>
+              </label>
+              <label>Operador
+                <select value={selectedOperatorId} onChange={(event) => setSelectedOperatorId(event.target.value)}>
+                  <option value="">Sem operador</option>
+                  {operators.map((operator) => <option key={operator.id} value={operator.id}>{operator.name}</option>)}
+                </select>
+              </label>
+              <label>Turno
+                <input value={turn} onChange={(event) => setTurn(event.target.value)} />
+              </label>
+              <button className="primary" onClick={() => void addSession()}><Plus size={16}/>Adicionar caixa ao dia</button>
+            </div>
+          )}
 
-          <div className="cash-indicators">
+          <div className="cash-session-list">
+            {matrix.colunasCaixas.length === 0 && (
+              <div className="cash-empty">Nenhum caixa lançado hoje. Use “Adicionar caixa ao dia” para começar.</div>
+            )}
             {matrix.colunasCaixas.map((column) => {
               const indicator = matrix.indicadoresPorSessao[column.sessaoId];
               return (
-                <div className="cash-indicator" key={column.sessaoId}>
-                  <b>{column.nomeCaixa}</b>
-                  <span>TAC: {money(indicator?.totalArrecadadoCaixa ?? '0')}</span>
-                  <span>Flash: {money(indicator?.conferenciaFlash ?? '0')}</span>
-                  <span>Venda líquida: {money(indicator?.vendaLiquidaApurada ?? '0')}</span>
-                  <span>Diferença: {money(indicator?.diferencaCaixa ?? '0')}</span>
-                </div>
+                <section className="cash-session-card" key={column.sessaoId}>
+                  <header>
+                    <div>
+                      <b>{column.nomeCaixa}</b>
+                      {canManage && matrix.status !== 'CONSOLIDADO_FINANCEIRO' ? (
+                        <select
+                          aria-label={`Operador - ${column.nomeCaixa}`}
+                          value={operators.find((operator) => operator.name === column.operador)?.id ?? ''}
+                          onChange={(event) => {
+                            void cashClosingApi.updateSession(matrix.fechamentoDiarioId, column.sessaoId, {
+                              pontoCaixaId: column.pontoCaixaId,
+                              operadorId: event.target.value || undefined,
+                              identificadorTurno: column.identificadorTurno,
+                              semMovimento: false,
+                              suprimentoInicial: indicator?.suprimentoInicial ?? '0',
+                              fechamentoEmEspecie: indicator?.fechamentoEmEspecie ?? '0',
+                            }).then(load);
+                          }}
+                        >
+                          <option value="">Operador não informado</option>
+                          {operators.map((operator) => <option key={operator.id} value={operator.id}>{operator.name}</option>)}
+                        </select>
+                      ) : <small>{column.operador ?? 'Operador não informado'} · Turno {column.identificadorTurno}</small>}
+                      <small>Turno {column.identificadorTurno}</small>
+                    </div>
+                    <span className="pill">{column.semMovimento ? 'Sem movimento' : 'Com movimento'}</span>
+                  </header>
+                  <div className="cash-session-fields">
+                    <MoneyInput label="Suprimento inicial" value={indicator?.suprimentoInicial ?? '0'} disabled={!canManage || matrix.status === 'CONSOLIDADO_FINANCEIRO'} onSave={(value) => void saveSessionField(column.sessaoId, 'suprimentoInicial', value)} />
+                    <MoneyInput label="Fechamento em espécie" value={indicator?.fechamentoEmEspecie ?? '0'} disabled={!canManage || matrix.status === 'CONSOLIDADO_FINANCEIRO'} onSave={(value) => void saveSessionField(column.sessaoId, 'fechamentoEmEspecie', value)} />
+                    <MoneyInput
+                      label="Sangria"
+                      value="0"
+                      disabled={!canManage || matrix.status === 'CONSOLIDADO_FINANCEIRO'}
+                      onSave={(value) => {
+                        if (new Decimal(value).lte(0)) return;
+                        void cashClosingApi.addSangria(column.sessaoId, {
+                          valor: value,
+                          observacao: 'Sangria registrada no fechamento',
+                        }).then(load).catch((reason) => setError(reason instanceof Error ? reason.message : 'Não foi possível registrar a sangria.'));
+                      }}
+                    />
+                    {matrix.linhasMeiosEntrada
+                      .filter((method) => ['CARTAO_DEBITO', 'CARTAO_CREDITO', 'TRANSFERENCIA_INSTANT', 'VOUCHER_BENEFICIO', 'CARTEIRA_PRAZO'].includes(method.natureza))
+                      .map((method) => {
+                        const label = method.natureza === 'CARTAO_DEBITO' ? 'Débito' :
+                          method.natureza === 'CARTAO_CREDITO' ? 'Crédito' :
+                          method.natureza === 'TRANSFERENCIA_INSTANT' ? 'PIX' :
+                          method.natureza === 'VOUCHER_BENEFICIO' ? 'Vale Alimentação' : 'Crediário';
+                        const methodValue = method.valoresPorSessao[column.sessaoId];
+                        return <MoneyInput key={method.meioEntradaId} label={label} value={methodValue?.valorTotal ?? '0'} disabled={!canManage || matrix.status === 'CONSOLIDADO_FINANCEIRO'} onSave={(value) => void saveDeclaration(column.sessaoId, method.meioEntradaId, value)} />;
+                      })}
+                  </div>
+                  <div className="cash-session-totals">
+                    <span>Sangrias <b>{money(indicator?.totalSangrias ?? '0')}</b></span>
+                    <span>Quebra / sobra <b>{money(indicator?.diferencaCaixa ?? '0')}</b></span>
+                    <span>TAC <b>{money(indicator?.totalArrecadadoCaixa ?? '0')}</b></span>
+                    <span>Flash <b>{money(indicator?.conferenciaFlash ?? '0')}</b></span>
+                    <span>Venda líquida <b>{money(indicator?.vendaLiquidaApurada ?? '0')}</b></span>
+                  </div>
+                </section>
               );
             })}
           </div>
 
-          <div className="cash-summary-grid">
-            <div className="cash-summary"><span>Entradas no caixa</span><strong>{money(matrix.resumoFinanceiroPorModalidade.totalEntradasCaixa)}</strong></div>
-            <div className="cash-summary"><span>Carteira a prazo</span><strong>{money(matrix.resumoFinanceiroPorModalidade.totalCarteiraPrazo)}</strong></div>
-            <div className="cash-summary"><span>Faturamento bruto</span><strong>{money(matrix.resumoFinanceiroPorModalidade.faturamentoBrutoGeral)}</strong></div>
-          </div>
+          <button className="secondary" style={{ marginTop: 16 }} onClick={() => setReportOpen(true)}>
+            <Check size={16}/>Relatório geral do dia
+          </button>
+          {reportOpen && <DailyCashReport matrix={matrix} onClose={() => setReportOpen(false)} />}
         </>
       )}
     </>
+  );
+}
+
+function DailyCashReport({ matrix, onClose }: { matrix: CashMatrix; onClose: () => void }) {
+  const report = matrix.relatorioGeralDia;
+  if (!report) return null;
+
+  return (
+    <div className="modal-backdrop" role="presentation" onMouseDown={(event) => {
+      if (event.target === event.currentTarget) onClose();
+    }}>
+      <section className="modal cash-report-modal" role="dialog" aria-modal="true" aria-label="Relatório geral do dia">
+        <div className="modal-head">
+          <div><div className="eyebrow">RELATÓRIO DO DIA</div><h2>Fechamento consolidado</h2></div>
+          <button className="icon-btn" onClick={onClose}>×</button>
+        </div>
+
+        <h3>Detalhamento por caixa</h3>
+        <div className="cash-report-table-wrap">
+          <table className="cash-report-table">
+            <thead>
+              <tr>
+                <th>Caixa</th><th>Sangrias</th><th>Espécie</th><th>Débito</th><th>Crédito</th>
+                <th>PIX</th><th>Vale</th><th>Crediário</th><th>Quebra/Sobra</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.porCaixa.map((item) => (
+                <tr key={item.sessaoId}>
+                  <td><b>{item.nomeCaixa}</b><small>{item.operador}</small></td>
+                  <td>{money(item.sangrias)}</td><td>{money(item.fechamentoEmEspecie)}</td>
+                  <td>{money(item.debito)}</td><td>{money(item.credito)}</td>
+                  <td>{money(item.pix)}</td><td>{money(item.valeAlimentacao)}</td>
+                  <td>{money(item.crediario)}</td><td>{money(item.quebraSobra)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+
+        <h3>Visão geral do faturamento</h3>
+        <div className="cash-summary-grid">
+          <div className="cash-summary"><span>Dinheiro · sangrias + espécie</span><strong>{money(report.consolidado.totalDinheiro)}</strong></div>
+          <div className="cash-summary"><span>Cartões · débito + crédito</span><strong>{money(report.consolidado.totalCartoes)}</strong></div>
+          <div className="cash-summary"><span>PIX</span><strong>{money(report.consolidado.totalPix)}</strong></div>
+          <div className="cash-summary"><span>Vale Alimentação</span><strong>{money(report.consolidado.totalVales)}</strong></div>
+          <div className="cash-summary"><span>Crediário · carteira a prazo</span><strong>{money(report.consolidado.totalCrediario)}</strong></div>
+          <div className="cash-summary cash-total"><span>Faturamento total do dia</span><strong>{money(report.consolidado.faturamentoTotalDia)}</strong></div>
+        </div>
+      </section>
+    </div>
   );
 }
 
