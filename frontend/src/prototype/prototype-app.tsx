@@ -4,6 +4,8 @@ import '../styles.css';
 import { PayablesPage } from '@/payables/payables-page';
 import { ReceivablesPage } from '@/receivables/receivables-page';
 import { CashflowPage, OverviewPage } from '@/overview/overview-page';
+import { CashClosingPage, CashConfigurationPage } from '@/cash-closing/cash-closing-page';
+import { RevenueTreasuryPage } from '@/cash-closing/revenue-treasury-page';
 const money = (v: number) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(v);
 function currentPeriodLabel(): string {
     const now = new Date();
@@ -17,23 +19,39 @@ function App({
     userName,
     canManagePayables,
     canManageReceivables,
+    canManageCashClosing,
+    canReopenCashClosing,
+    canManageRevenue,
 }: {
     companyName: string;
     userName: string;
     canManagePayables: boolean;
     canManageReceivables: boolean;
+    canManageCashClosing: boolean;
+    canReopenCashClosing: boolean;
+    canManageRevenue: boolean;
 }) {
     const [section, setSection] = useState('Visão geral');
     const [toast, setToast] = useState('');
     const [closingDate, setClosingDate] = useState('2026-09-30');
-    const nav = [{ label: 'Visão geral', icon: LayoutDashboard }, { label: 'Contas a pagar', icon: ArrowUpRight }, { label: 'Contas a receber', icon: ArrowDownLeft }, { label: 'Fluxo de caixa', icon: Activity }, { label: 'Conciliação', icon: RefreshCw }, { label: 'Relatórios', icon: BarChart3 }, { label: 'Cadastros', icon: BookOpen }];
+    const nav = [
+        { label: 'Visão geral', icon: LayoutDashboard },
+        { label: 'Contas a pagar', icon: ArrowUpRight },
+        { label: 'Contas a receber', icon: ArrowDownLeft },
+        { label: 'Fechamento de caixas', icon: Banknote },
+        { label: 'Receitas e tesouraria', icon: WalletCards },
+        { label: 'Fluxo de caixa', icon: Activity },
+        { label: 'Conciliação', icon: RefreshCw },
+        { label: 'Relatórios', icon: BarChart3 },
+        { label: 'Cadastros', icon: BookOpen },
+    ];
     const notify = (msg: string) => { setToast(msg); setTimeout(() => setToast(''), 2800); };
     const userInitials = userName.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0]).join('').toUpperCase() || 'U';
     const title = section === 'Visão geral' ? 'Visão geral' : section;
     return <div className="shell">
     <aside className="sidebar"><div className="brand"><div className="brand-mark"><CircleDollarSign size={21}/></div><div><b>FinCore</b><span>ERP Financeiro</span></div></div><div className="workspace"><span className="avatar">{userInitials}</span><div><b>{companyName}</b><small>Empresa autenticada</small></div><ChevronRight size={15}/></div><nav>{nav.map(n => <button key={n.label} className={section === n.label ? 'active' : ''} onClick={() => setSection(n.label)}><n.icon size={18}/><span>{n.label}</span></button>)}</nav><div className="side-bottom"><div className="secure"><ShieldCheck size={17}/><span><b>Ambiente seguro</b><small>Auditoria ativa</small></span></div><button className="settings" onClick={() => setSection('Configurações')}><Settings2 size={18}/>Configurações</button></div></aside>
     <main className="main"><header><div className="breadcrumb"><span>FinCore</span><ChevronRight size={14}/><b>{title}</b></div><div className="header-actions"><div className="period"><CalendarDays size={16}/><span>{currentPeriodLabel()}</span><ChevronRight size={14}/></div><button className="icon-btn"><span className="bell-dot"/>◌</button><div className="user">{userInitials}</div></div></header>
-      <div className="content">{section === 'Visão geral' ? <OverviewPage companyName={companyName} userName={userName} onNavigate={setSection}/> : section === 'Contas a pagar' ? <PayablesPage canManage={canManagePayables} /> : section === 'Contas a receber' ? <ReceivablesPage canManage={canManageReceivables} /> : section === 'Fluxo de caixa' ? <CashflowPage /> : section === 'Conciliação' ? <Reconciliation notify={notify}/> : section === 'Relatórios' ? <Reports totals={{ receivable: 0, payable: 0, paid: 0 }}/> : section === 'Configurações' ? <Settings closingDate={closingDate} setClosingDate={setClosingDate} notify={notify}/> : <Registers />}</div>
+      <div className="content">{section === 'Visão geral' ? <OverviewPage companyName={companyName} userName={userName} onNavigate={setSection}/> : section === 'Contas a pagar' ? <PayablesPage canManage={canManagePayables} /> : section === 'Contas a receber' ? <ReceivablesPage canManage={canManageReceivables} /> : section === 'Fechamento de caixas' ? <CashClosingPage canManage={canManageCashClosing} canReopen={canReopenCashClosing} /> : section === 'Receitas e tesouraria' ? <RevenueTreasuryPage canManage={canManageRevenue} /> : section === 'Fluxo de caixa' ? <CashflowPage /> : section === 'Conciliação' ? <Reconciliation notify={notify}/> : section === 'Relatórios' ? <Reports totals={{ receivable: 0, payable: 0, paid: 0 }}/> : section === 'Configurações' ? <CashConfigurationPage canManage={canManageCashClosing || canManageRevenue} /> : <Registers />}</div>
     </main>{toast && <div className="toast"><Check size={17}/>{toast}</div>}
   </div>;
 }

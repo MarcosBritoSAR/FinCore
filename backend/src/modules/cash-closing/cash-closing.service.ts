@@ -1,0 +1,528 @@
+import {
+  BadRequestException,
+  ForbiddenException,
+  Inject,
+  Injectable,
+  NotFoundException,
+} from '@nestjs/common';
+import Decimal from 'decimal.js';
+
+import type { AuthContext } from '../../common/auth-context';
+import { PrismaService } from '../../prisma/prisma.service';
+import type {
+  CashPointInput,
+  CashSessionInput,
+  ClosingCreateInput,
+  DeclarationInput,
+  ReopeningInput,
+  SangriaInput,
+} from './cash-closing.dto';
+import { calculateCashDifference, calculateIndicators } from './cash-calculations';
+
+function dateAt(value: string): Date {
+  return new Date(`${value}T00:00:00.000Z`);
+}
+
+function decimalString(value: Decimal.Value): string {
+  return new Decimal(value).toFixed(2);
+}
+
+@Injectable()
+export class CashClosingService {
+  constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
+
+  async listOptions(auth: AuthContext, lojaId?: string) {
+    const stores = await this.prisma.store.findMany({
+      where: { companyId: auth.companyId, active: true },
+      select: { id: true, name: true },
+      orderBy: { name: 'asc' },
+    });
+    const points = await this.prisma.pontoCaixa.findMany({
+      where: {
+        companyId: auth.companyId,
+        ...(lojaId ? { lojaId } : {}),
+      },
+      orderBy: [{ ordemExibicao: 'asc' }, { nome: 'asc' }],
+    });
+    const operators = await this.prisma.membership.findMany({
+      where: { companyId: auth.companyId, active: true },
+      select: { user: { select: { id: true, name: true } } },
+      orderBy: { user: { name: 'asc' } },
+    });
+    return {
+      stores,
+      points,
+      operators: operators.map((item) => item.user),
+    };
+  }
+
+  async createPoint(auth: AuthContext, lojaId: string, input: CashPointInput) {
+    return this.prisma.pontoCaixa.create({
+      data: { companyId: auth.companyId, lojaId, ...input },
+    });
+  }
+
+  async updatePoint(auth: AuthContext, id: string, input: CashPointInput) {
+    const point = await this.prisma.pontoCaixa.findFirst({
+      where: { companyId: auth.companyId, id },
+    });
+    if (!point) throw new NotFoundException('Ponto de caixa nao encontrado.');
+    return this.prisma.pontoCaixa.update({
+      where: { id },
+      data: input,
+    });
+  }
+
+  async reorderPoints(auth: AuthContext, lojaId: string, ids: string[]) {
+    await this.prisma.$transaction(
+      ids.map((id, index) =>
+        this.prisma.pontoCaixa.updateMany({
+          where: { companyId: auth.companyId, lojaId, id },
+          data: { ordemExibicao: index },
+        }),
+      ),
+    );
+    return { reordered: ids.length };
+  }
+
+  async getOrCreateClosing(auth: AuthContext, input: ClosingCreateInput) {
+    const store = await this.prisma.store.findFirst({
+      where: { companyId: auth.companyId, id: input.lojaId, active: true },
+    });
+    if (!store) throw new NotFoundException('Loja nao encontrada.');
+
+    return this.prisma.fechamentoDiario.upsert({
+      where: {
+        companyId_lojaId_dataReferencia: {
+          companyId: auth.companyId,
+          lojaId: input.lojaId,
+          dataReferencia: dateAt(input.dataReferencia),
+        },
+      },
+      create: {
+        companyId: auth.companyId,
+        lojaId: input.lojaId,
+        dataReferencia: dateAt(input.dataReferencia),
+      },
+      update: {},
+      include: { sessoesCaixa: true },
+    });
+  }
+
+  async matrix(auth: AuthContext, dataReferencia: string, lojaId: string) {
+    const closing = await this.getOrCreateClosing(auth, { lojaId, dataReferencia });
+    const [points, methods, sessions] = await Promise.all([
+      this.prisma.pontoCaixa.findMany({
+        where: { companyId: auth.companyId, lojaId, ativo: true },
+        orderBy: [{ ordemExibicao: 'asc' }, { nome: 'asc' }],
+      }),
+      this.prisma.meioEntrada.findMany({
+        where: {
+          companyId: auth.companyId,
+          ativo: true,
+          OR: [{ lojaId: null }, { lojaId }],
+        },
+        orderBy: [{ ordemExibicao: 'asc' }, { nome: 'asc' }],
+        include: { declaracoesAvulsas: false },
+      }),
+      this.prisma.sessaoCaixa.findMany({
+        where: { companyId: auth.companyId, fechamentoDiarioId: closing.id },
+        include: {
+          pontoCaixa: true,
+          operador: { select: { id: true, name: true } },
+          sangrias: true,
+          declaracoes: {
+            include: { subLancamentos: true, meioEntrada: true },
+          },
+        },
+        orderBy: [{ pontoCaixa: { ordemExibicao: 'asc' } }, { identificadorTurno: 'asc' }],
+      }),
+    ]);
+
+    const missingSessions = points.filter(
+      (point) => !sessions.some((session) => session.pontoCaixaId === point.id),
+    );
+    if (missingSessions.length) {
+      await this.prisma.sessaoCaixa.createMany({
+        data: missingSessions.map((point) => ({
+          companyId: auth.companyId,
+          fechamentoDiarioId: closing.id,
+          pontoCaixaId: point.id,
+          identificadorTurno: 'UNICO',
+        })),
+        skipDuplicates: true,
+      });
+    }
+
+    const refreshed = missingSessions.length
+      ? await this.prisma.sessaoCaixa.findMany({
+          where: { companyId: auth.companyId, fechamentoDiarioId: closing.id },
+          include: {
+            pontoCaixa: true,
+            operador: { select: { id: true, name: true } },
+            sangrias: true,
+            declaracoes: { include: { subLancamentos: true, meioEntrada: true } },
+          },
+          orderBy: [{ pontoCaixa: { ordemExibicao: 'asc' } }, { identificadorTurno: 'asc' }],
+        })
+      : sessions;
+
+    const colunasCaixas = refreshed.map((session) => ({
+      sessaoId: session.id,
+      pontoCaixaId: session.pontoCaixaId,
+      nomeCaixa: session.pontoCaixa.nome,
+      operador: session.operador?.name ?? null,
+      semMovimento: session.semMovimento,
+    }));
+
+    const linhasMeiosEntrada = methods.map((method) => {
+      const valoresPorSessao: Record<string, {
+        sangria: string;
+        fechamento: string;
+        valorTotal: string;
+        valorEsperadoPdv: string | null;
+      }> = {};
+      let totalDia = new Decimal(0);
+
+      for (const session of refreshed) {
+        const declaration = session.declaracoes.find((item) => item.meioEntradaId === method.id);
+        const sangria = method.controlaSangriaGaveta
+          ? session.sangrias.reduce((sum, item) => sum.plus(item.valor.toString()), new Decimal(0))
+          : new Decimal(0);
+        const fechamento = method.controlaSangriaGaveta
+          ? new Decimal(session.fechamentoEmEspecie.toString())
+          : new Decimal(0);
+        const valorTotal = declaration ? new Decimal(declaration.valorTotal.toString()) : new Decimal(0);
+        valoresPorSessao[session.id] = {
+          sangria: decimalString(sangria),
+          fechamento: decimalString(fechamento),
+          valorTotal: decimalString(valorTotal),
+          valorEsperadoPdv: declaration?.valorEsperadoPdv?.toFixed(2) ?? null,
+        };
+        totalDia = totalDia.plus(valorTotal);
+      }
+
+      return {
+        meioEntradaId: method.id,
+        nome: method.nome,
+        natureza: method.natureza,
+        controlaSangriaGaveta: method.controlaSangriaGaveta,
+        compoeTotalCaixa: method.compoeTotalCaixa,
+        permiteMultiplosLotes: method.permiteMultiplosLotes,
+        obrigatorioNoFechamento: method.obrigatorioNoFechamento,
+        valoresPorSessao,
+        totalDiaModalidade: decimalString(totalDia),
+      };
+    });
+
+    const indicadoresPorSessao: Record<string, Record<string, string>> = {};
+    let totalEntradasCaixa = new Decimal(0);
+    let totalCarteiraPrazo = new Decimal(0);
+
+    for (const session of refreshed) {
+      const declarations = session.declaracoes;
+      let tac = new Decimal(0);
+      let prazo = new Decimal(0);
+      let sangrias = new Decimal(0);
+
+      for (const declaration of declarations) {
+        const value = new Decimal(declaration.valorTotal.toString());
+        if (declaration.meioEntrada.compoeTotalCaixa) tac = tac.plus(value);
+        if (declaration.meioEntrada.natureza === 'CARTEIRA_PRAZO') prazo = prazo.plus(value);
+      }
+      sangrias = session.sangrias.reduce(
+        (sum, item) => sum.plus(item.valor.toString()),
+        new Decimal(0),
+      );
+      totalEntradasCaixa = totalEntradasCaixa.plus(tac);
+      totalCarteiraPrazo = totalCarteiraPrazo.plus(prazo);
+
+      const diferenca = new Decimal(session.diferencaCaixa.toString());
+      const indicators = calculateIndicators({
+        tac,
+        prazo,
+        sangrias,
+        diferenca,
+      });
+
+      indicadoresPorSessao[session.id] = {
+        totalArrecadadoCaixa: decimalString(tac),
+        conferenciaFlash: decimalString(indicators.conferenciaFlash),
+        vendaLiquidaApurada: decimalString(indicators.vendaLiquidaApurada),
+        diferencaCaixa: decimalString(diferenca),
+        suprimentoInicial: decimalString(session.suprimentoInicial),
+        totalSangrias: decimalString(sangrias),
+        fechamentoEmEspecie: decimalString(session.fechamentoEmEspecie),
+      };
+    }
+
+    return {
+      dataReferencia,
+      fechamentoDiarioId: closing.id,
+      lojaId,
+      status: closing.status,
+      colunasCaixas,
+      linhasMeiosEntrada,
+      indicadoresPorSessao,
+      resumoFinanceiroPorModalidade: {
+        totalEntradasCaixa: decimalString(totalEntradasCaixa),
+        totalCarteiraPrazo: decimalString(totalCarteiraPrazo),
+        faturamentoBrutoGeral: decimalString(totalEntradasCaixa.plus(totalCarteiraPrazo)),
+      },
+    };
+  }
+
+  async updateSession(auth: AuthContext, closingId: string, sessionId: string, input: CashSessionInput) {
+    const session = await this.prisma.sessaoCaixa.findFirst({
+      where: { id: sessionId, companyId: auth.companyId, fechamentoDiarioId: closingId },
+      include: { fechamentoDiario: true },
+    });
+    if (!session) throw new NotFoundException('Sessao de caixa nao encontrada.');
+    await this.ensureEditable(session.fechamentoDiario.status);
+    if (session.diferencaCaixa.toString() !== '0' && !input.justificativaDif) {
+      throw new BadRequestException('Informe a justificativa da sobra ou quebra.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const declarations = await tx.declaracaoReceitaSessao.findMany({
+        where: { companyId: auth.companyId, sessaoCaixaId: sessionId },
+        include: { meioEntrada: true },
+      });
+      const sangrias = await tx.registroSangria.aggregate({
+        where: { companyId: auth.companyId, sessaoCaixaId: sessionId },
+        _sum: { valor: true },
+      });
+      const totalSangrias = new Decimal(sangrias._sum.valor?.toString() ?? '0');
+      const cashDeclarations = declarations
+        .filter((item) => item.meioEntrada.controlaSangriaGaveta)
+        .reduce((sum, item) => sum.plus(item.valorTotal.toString()), new Decimal(0));
+      const cashDeclaration = cashDeclarations;
+      const diferenca = calculateCashDifference({
+        cashDeclaration,
+        closingCash: input.fechamentoEmEspecie,
+        totalSangrias,
+        initialSupply: input.suprimentoInicial,
+        paidExpenses: this.expensesPlaceholder(),
+      });
+
+      const updated = await tx.sessaoCaixa.update({
+        where: { id: sessionId },
+        data: {
+          pontoCaixaId: input.pontoCaixaId,
+          operadorId: input.operadorId,
+          identificadorTurno: input.identificadorTurno,
+          semMovimento: input.semMovimento,
+          suprimentoInicial: new Decimal(input.suprimentoInicial),
+          fechamentoEmEspecie: new Decimal(input.fechamentoEmEspecie),
+          totalSangrias,
+          diferencaCaixa: diferenca,
+          justificativaDif: diferenca.isZero() ? null : input.justificativaDif,
+          valorEsperadoPdv: input.valorEsperadoPdv ? new Decimal(input.valorEsperadoPdv) : null,
+        },
+      });
+      await tx.historicoFechamento.create({
+        data: {
+          companyId: auth.companyId,
+          fechamentoDiarioId: closingId,
+          entidade: 'SessaoCaixa',
+          campoAlterado: 'sessao',
+          valorAnterior: null,
+          valorNovo: JSON.stringify({
+            diferencaCaixa: diferenca.toFixed(2),
+            semMovimento: input.semMovimento,
+          }),
+          usuarioId: auth.userId,
+          justificativa: input.justificativaDif,
+        },
+      });
+      return updated;
+    });
+  }
+
+  private expensesPlaceholder(): Decimal {
+    return new Decimal(0);
+  }
+
+  async addSangria(auth: AuthContext, sessionId: string, input: SangriaInput) {
+    const session = await this.prisma.sessaoCaixa.findFirst({
+      where: { id: sessionId, companyId: auth.companyId },
+      include: { fechamentoDiario: true },
+    });
+    if (!session) throw new NotFoundException('Sessao de caixa nao encontrada.');
+    await this.ensureEditable(session.fechamentoDiario.status);
+
+    return this.prisma.$transaction(async (tx) => {
+      const sangria = await tx.registroSangria.create({
+        data: {
+          companyId: auth.companyId,
+          sessaoCaixaId: sessionId,
+          valor: new Decimal(input.valor),
+          observacao: input.observacao,
+          dataHora: input.dataHora ? new Date(input.dataHora) : new Date(),
+        },
+      });
+      const aggregate = await tx.registroSangria.aggregate({
+        where: { companyId: auth.companyId, sessaoCaixaId: sessionId },
+        _sum: { valor: true },
+      });
+      await tx.sessaoCaixa.update({
+        where: { id: sessionId },
+        data: { totalSangrias: aggregate._sum.valor ?? new Decimal(0) },
+      });
+      await tx.historicoFechamento.create({
+        data: {
+          companyId: auth.companyId,
+          fechamentoDiarioId: session.fechamentoDiarioId,
+          entidade: 'RegistroSangria',
+          campoAlterado: 'valor',
+          valorAnterior: null,
+          valorNovo: input.valor,
+          usuarioId: auth.userId,
+          justificativa: input.observacao,
+        },
+      });
+      return sangria;
+    });
+  }
+
+  async setDeclaration(auth: AuthContext, sessionId: string, input: DeclarationInput) {
+    const session = await this.prisma.sessaoCaixa.findFirst({
+      where: { id: sessionId, companyId: auth.companyId },
+      include: { fechamentoDiario: true },
+    });
+    if (!session) throw new NotFoundException('Sessao de caixa nao encontrada.');
+    await this.ensureEditable(session.fechamentoDiario.status);
+
+    const method = await this.prisma.meioEntrada.findFirst({
+      where: { companyId: auth.companyId, id: input.meioEntradaId, ativo: true },
+    });
+    if (!method) throw new NotFoundException('Modalidade de entrada nao encontrada.');
+    const subTotal = input.subLancamentos.reduce(
+      (sum, item) => sum.plus(item.valor),
+      new Decimal(0),
+    );
+    if (input.subLancamentos.length && subTotal.toFixed(2) !== new Decimal(input.valorTotal).toFixed(2)) {
+      throw new BadRequestException('A soma dos sub-lancamentos deve ser igual ao valor declarado.');
+    }
+    if (!method.permiteMultiplosLotes && input.subLancamentos.length > 1) {
+      throw new BadRequestException('Esta modalidade nao permite multiplos lotes.');
+    }
+
+    return this.prisma.$transaction(async (tx) => {
+      const previous = await tx.declaracaoReceitaSessao.findUnique({
+        where: {
+          companyId_sessaoCaixaId_meioEntradaId: {
+            companyId: auth.companyId,
+            sessaoCaixaId: sessionId,
+            meioEntradaId: input.meioEntradaId,
+          },
+        },
+      });
+      const declaration = await tx.declaracaoReceitaSessao.upsert({
+        where: {
+          companyId_sessaoCaixaId_meioEntradaId: {
+            companyId: auth.companyId,
+            sessaoCaixaId: sessionId,
+            meioEntradaId: input.meioEntradaId,
+          },
+        },
+        create: {
+          companyId: auth.companyId,
+          sessaoCaixaId: sessionId,
+          meioEntradaId: input.meioEntradaId,
+          valorTotal: new Decimal(input.valorTotal),
+          valorEsperadoPdv: input.valorEsperadoPdv ? new Decimal(input.valorEsperadoPdv) : null,
+        },
+        update: {
+          valorTotal: new Decimal(input.valorTotal),
+          valorEsperadoPdv: input.valorEsperadoPdv ? new Decimal(input.valorEsperadoPdv) : null,
+        },
+      });
+      await tx.itemDeclaracaoReceitaSessao.deleteMany({
+        where: { companyId: auth.companyId, declaracaoReceitaSessaoId: declaration.id },
+      });
+      if (input.subLancamentos.length) {
+        await tx.itemDeclaracaoReceitaSessao.createMany({
+          data: input.subLancamentos.map((item) => ({
+            companyId: auth.companyId,
+            declaracaoReceitaSessaoId: declaration.id,
+            valor: new Decimal(item.valor),
+            identificadorOrigem: item.identificadorOrigem,
+          })),
+        });
+      }
+      await tx.historicoFechamento.create({
+        data: {
+          companyId: auth.companyId,
+          fechamentoDiarioId: session.fechamentoDiarioId,
+          entidade: 'DeclaracaoReceitaSessao',
+          campoAlterado: 'valorTotal',
+          valorAnterior: previous?.valorTotal.toFixed(2) ?? null,
+          valorNovo: input.valorTotal,
+          usuarioId: auth.userId,
+        },
+      });
+      return declaration;
+    });
+  }
+
+  async consolidate(auth: AuthContext, closingId: string) {
+    const closing = await this.prisma.fechamentoDiario.findFirst({
+      where: { companyId: auth.companyId, id: closingId },
+    });
+    if (!closing) throw new NotFoundException('Fechamento nao encontrado.');
+    await this.ensureEditable(closing.status);
+    return this.setClosingStatus(auth, closingId, 'CONSOLIDADO_FINANCEIRO');
+  }
+
+  async reopen(auth: AuthContext, closingId: string, input: ReopeningInput) {
+    const closing = await this.prisma.fechamentoDiario.findFirst({
+      where: { companyId: auth.companyId, id: closingId },
+    });
+    if (!closing) throw new NotFoundException('Fechamento nao encontrado.');
+    if (closing.status !== 'CONSOLIDADO_FINANCEIRO') {
+      throw new BadRequestException('Somente fechamentos consolidados podem ser reabertos.');
+    }
+    if (!auth.permissions.includes('cash_closing:reopen')) {
+      throw new ForbiddenException('Permissao especifica necessaria para reabrir o fechamento.');
+    }
+    return this.setClosingStatus(auth, closingId, 'EM_CONFERENCIA', input.justificativa);
+  }
+
+  private async setClosingStatus(
+    auth: AuthContext,
+    closingId: string,
+    status: 'ABERTO' | 'EM_CONFERENCIA' | 'CONSOLIDADO_FINANCEIRO',
+    justificativa?: string,
+  ) {
+    return this.prisma.$transaction(async (tx) => {
+      const closing = await tx.fechamentoDiario.findFirst({
+        where: { companyId: auth.companyId, id: closingId },
+      });
+      if (!closing) throw new NotFoundException('Fechamento nao encontrado.');
+      const updated = await tx.fechamentoDiario.update({
+        where: { id: closingId },
+        data: { status },
+      });
+      await tx.historicoFechamento.create({
+        data: {
+          companyId: auth.companyId,
+          fechamentoDiarioId: closingId,
+          entidade: 'FechamentoDiario',
+          campoAlterado: 'status',
+          valorAnterior: closing.status,
+          valorNovo: status,
+          usuarioId: auth.userId,
+          justificativa,
+        },
+      });
+      return updated;
+    });
+  }
+
+  private async ensureEditable(status: 'ABERTO' | 'EM_CONFERENCIA' | 'CONSOLIDADO_FINANCEIRO') {
+    if (status === 'CONSOLIDADO_FINANCEIRO') {
+      throw new ForbiddenException('Fechamento consolidado bloqueado para edicao livre.');
+    }
+  }
+}

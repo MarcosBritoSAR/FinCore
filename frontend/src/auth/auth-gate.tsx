@@ -132,7 +132,7 @@ export function AuthGate() {
         </button>
       </div>
       <div className="demo-banner" role="status">
-        <b>Módulos conectados:</b> Visão Geral, Fluxo de Caixa, Contas a Pagar e Contas a Receber usam dados persistidos da empresa autenticada.
+        <b>Módulos conectados:</b> Visão Geral, Fluxo de Caixa, Contas a Pagar, Contas a Receber, Fechamento de Caixas e Receitas usam dados persistidos da empresa autenticada.
         Conciliação e Relatórios permanecem demonstrativos.
       </div>
       <PrototypeApp
@@ -140,6 +140,9 @@ export function AuthGate() {
         userName={state.session.user.name}
         canManagePayables={state.session.permissions.includes('payables:manage')}
         canManageReceivables={state.session.permissions.includes('receivables:manage')}
+        canManageCashClosing={state.session.permissions.includes('cash_closing:manage')}
+        canReopenCashClosing={state.session.permissions.includes('cash_closing:reopen')}
+        canManageRevenue={state.session.permissions.includes('revenue_declaration:manage')}
       />
     </div>
   );

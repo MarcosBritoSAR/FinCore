@@ -13,6 +13,8 @@ import { HealthModule } from './modules/health/health.module';
 import { OverviewModule } from './modules/overview/overview.module';
 import { PayablesModule } from './modules/payables/payables.module';
 import { ReceivablesModule } from './modules/receivables/receivables.module';
+import { CashClosingModule } from './modules/cash-closing/cash-closing.module';
+import { RevenueDeclarationModule } from './modules/revenue-declaration/revenue-declaration.module';
 import { PrismaModule } from './prisma/prisma.module';
 
 @Module({
@@ -30,6 +32,8 @@ import { PrismaModule } from './prisma/prisma.module';
     OverviewModule,
     PayablesModule,
     ReceivablesModule,
+    CashClosingModule,
+    RevenueDeclarationModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },
