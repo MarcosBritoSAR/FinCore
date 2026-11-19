@@ -18,6 +18,7 @@ import {
 import type {
   FinancialAccountInput,
   PayableCancelInput,
+  PayableCatalogInput,
   PayableListQuery,
   PayableRenegotiationInput,
   PayableReversalInput,
@@ -270,6 +271,58 @@ export class PayablesService {
       }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     } catch (error) {
       this.throwForDatabaseConflict(error, 'Já existe uma Loja com esse nome.');
+    }
+  }
+
+  async createSupplier(auth: AuthContext, input: PayableCatalogInput) {
+    try {
+      return await this.prisma.$transaction(async (transaction) => {
+        const supplier = await transaction.supplier.create({
+          data: { companyId: auth.companyId, name: input.name },
+          select: { id: true, name: true },
+        });
+        await this.audit(transaction, auth, 'PAYABLE_SUPPLIER_CREATED', 'Supplier', supplier.id, {
+          name: supplier.name,
+        });
+        return supplier;
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      this.throwForDatabaseConflict(error, 'Já existe um fornecedor com esse nome.');
+    }
+  }
+
+  async createCategory(auth: AuthContext, input: PayableCatalogInput) {
+    try {
+      return await this.prisma.$transaction(async (transaction) => {
+        const category = await transaction.financialCategory.create({
+          data: { companyId: auth.companyId, name: input.name, nature: 'DEVEDORA' },
+          select: { id: true, name: true },
+        });
+        await this.audit(transaction, auth, 'PAYABLE_CATEGORY_CREATED', 'FinancialCategory', category.id, {
+          name: category.name,
+          nature: 'DEVEDORA',
+        });
+        return category;
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      this.throwForDatabaseConflict(error, 'Já existe uma categoria de despesa com esse nome.');
+    }
+  }
+
+  async createDocumentSpecies(auth: AuthContext, input: PayableCatalogInput) {
+    try {
+      return await this.prisma.$transaction(async (transaction) => {
+        const documentSpecies = await transaction.documentSpecies.create({
+          data: { companyId: auth.companyId, name: input.name },
+          select: { id: true, name: true },
+        });
+        await this.audit(transaction, auth, 'PAYABLE_DOCUMENT_SPECIES_CREATED', 'DocumentSpecies', documentSpecies.id, {
+          name: documentSpecies.name,
+        });
+        return documentSpecies;
+      }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+    } catch (error) {
+      this.throwForDatabaseConflict(error, 'Já existe uma espécie de documento com esse nome.');
     }
   }
 
@@ -992,18 +1045,26 @@ export class PayablesService {
     companyId: string,
     input: PayableTitleInput,
   ) {
-    const supplier = await transaction.supplier.upsert({
-      where: { companyId_name: { companyId, name: input.supplierName } },
-      create: { companyId, name: input.supplierName },
-      update: { active: true },
+    const supplier = await transaction.supplier.findFirst({
+      where: { companyId, name: input.supplierName, active: true },
       select: { id: true },
     });
-    const category = await transaction.financialCategory.upsert({
-      where: { companyId_name_nature: { companyId, name: input.categoryName, nature: 'DEVEDORA' } },
-      create: { companyId, name: input.categoryName, nature: 'DEVEDORA' },
-      update: { active: true },
+    if (!supplier) {
+      throw new BadRequestException({
+        code: 'SUPPLIER_NOT_FOUND',
+        message: 'Selecione um fornecedor cadastrado.',
+      });
+    }
+    const category = await transaction.financialCategory.findFirst({
+      where: { companyId, name: input.categoryName, nature: 'DEVEDORA', active: true },
       select: { id: true },
     });
+    if (!category) {
+      throw new BadRequestException({
+        code: 'FINANCIAL_CATEGORY_NOT_FOUND',
+        message: 'Selecione uma categoria de despesa cadastrada.',
+      });
+    }
     const store = await transaction.store.findFirst({
       where: { companyId, name: input.storeName, active: true, holdingId: { not: null } },
       select: { id: true },
@@ -1024,13 +1085,17 @@ export class PayablesService {
         })
       : null;
     const documentSpecies = input.documentSpeciesName
-      ? await transaction.documentSpecies.upsert({
-          where: { companyId_name: { companyId, name: input.documentSpeciesName } },
-          create: { companyId, name: input.documentSpeciesName },
-          update: { active: true },
+      ? await transaction.documentSpecies.findFirst({
+          where: { companyId, name: input.documentSpeciesName, active: true },
           select: { id: true },
         })
       : null;
+    if (input.documentSpeciesName && !documentSpecies) {
+      throw new BadRequestException({
+        code: 'DOCUMENT_SPECIES_NOT_FOUND',
+        message: 'Selecione uma espécie de documento cadastrada.',
+      });
+    }
     const origin = input.originName
       ? await transaction.payableOrigin.upsert({
           where: { companyId_name: { companyId, name: input.originName } },

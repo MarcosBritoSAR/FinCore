@@ -52,6 +52,22 @@ enum PersonType {
   LEGAL_ENTITY
 }
 
+enum NaturezaReceita {
+  ESPECIE_FISICA
+  TRANSFERENCIA_INSTANT
+  CARTAO_DEBITO
+  CARTAO_CREDITO
+  VOUCHER_BENEFICIO
+  CARTEIRA_PRAZO
+  CUSTOMIZADO
+}
+
+enum StatusFechamentoDia {
+  ABERTO
+  EM_CONFERENCIA
+  CONSOLIDADO_FINANCEIRO
+}
+
 model Company {
   id          String      @id @default(uuid()) @db.Uuid
   name        String
@@ -78,6 +94,11 @@ model Company {
   receivableSettlements ReceivableSettlement[]
   receivableReversals ReceivableReversal[]
   accountMovements AccountMovement[]
+  pontosCaixa PontoCaixa[]
+  meiosEntrada MeioEntrada[]
+  fechamentosDiarios FechamentoDiario[]
+  destinacoesTesouraria DestinacaoTesouraria[]
+  historicosFechamento HistoricoFechamento[]
 
   @@index([active])
 }
@@ -102,6 +123,8 @@ model User {
   receivableSettlements ReceivableSettlement[]
   receivableReversals ReceivableReversal[]
   accountMovements AccountMovement[]
+  sessoesCaixaOperadas SessaoCaixa[] @relation("CashSessionOperator")
+  historicosFechamento HistoricoFechamento[]
 
   @@index([active])
 }
@@ -225,6 +248,9 @@ model Store {
   holding   Holding?       @relation(fields: [companyId, holdingId], references: [companyId, id], onDelete: Restrict)
   titles    PayableTitle[]
   receivableTitles ReceivableTitle[]
+  pontosCaixa PontoCaixa[]
+  fechamentosDiarios FechamentoDiario[]
+  meiosEntrada MeioEntrada[]
 
   @@unique([companyId, name])
   @@unique([companyId, id])
@@ -315,6 +341,7 @@ model FinancialAccount {
   movements      AccountMovement[]
   settlements    PayableSettlement[]
   receivableSettlements ReceivableSettlement[]
+  meiosEntradaDestino MeioEntrada[]
 
   @@unique([companyId, name])
   @@unique([companyId, id])
@@ -550,4 +577,199 @@ model ReceivableReversal {
   @@unique([companyId, idempotencyKey])
   @@unique([companyId, settlementId])
   @@index([companyId, createdAt])
+}
+
+model PontoCaixa {
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  lojaId    String   @db.Uuid
+  codigo    String
+  nome      String
+  descricao String?
+  ordemExibicao Int @default(0)
+  ativo     Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+
+  company   Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  loja      Store         @relation(fields: [companyId, lojaId], references: [companyId, id], onDelete: Restrict)
+  sessoes   SessaoCaixa[]
+
+  @@unique([companyId, lojaId, codigo])
+  @@unique([companyId, lojaId, nome])
+  @@unique([companyId, id])
+  @@index([companyId, lojaId, ativo, ordemExibicao])
+}
+
+model MeioEntrada {
+  id                       String          @id @default(uuid()) @db.Uuid
+  companyId                String          @db.Uuid
+  lojaId                   String?         @db.Uuid
+  nome                     String
+  natureza                 NaturezaReceita
+  controlaSangriaGaveta    Boolean         @default(false)
+  compoeTotalCaixa         Boolean         @default(true)
+  permiteMultiplosLotes    Boolean         @default(true)
+  obrigatorioNoFechamento  Boolean         @default(false)
+  ordemExibicao            Int             @default(0)
+  ativo                    Boolean         @default(true)
+  contaFinanceiraDestinoId String?         @db.Uuid
+  createdAt                DateTime        @default(now()) @db.Timestamptz(6)
+  updatedAt                DateTime        @updatedAt @db.Timestamptz(6)
+
+  company                  Company         @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  loja                     Store?          @relation(fields: [companyId, lojaId], references: [companyId, id], onDelete: Restrict)
+  contaFinanceiraDestino   FinancialAccount? @relation(fields: [companyId, contaFinanceiraDestinoId], references: [companyId, id], onDelete: Restrict)
+  declaracoesSessao        DeclaracaoReceitaSessao[]
+  declaracoesAvulsas       DeclaracaoReceitaAvulsa[]
+
+  @@unique([companyId, lojaId, nome])
+  @@unique([companyId, id])
+  @@index([companyId, lojaId, ativo, ordemExibicao])
+}
+
+model FechamentoDiario {
+  id                  String                    @id @default(uuid()) @db.Uuid
+  companyId           String                    @db.Uuid
+  lojaId              String                    @db.Uuid
+  dataReferencia      DateTime                  @db.Date
+  status              StatusFechamentoDia       @default(ABERTO)
+  observacaoGeral     String?
+  createdAt           DateTime                  @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime                  @updatedAt @db.Timestamptz(6)
+
+  company             Company                   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  loja                Store                     @relation(fields: [companyId, lojaId], references: [companyId, id], onDelete: Restrict)
+  sessoesCaixa        SessaoCaixa[]
+  receitasAvulsas     DeclaracaoReceitaAvulsa[]
+  destinacoesEspecie  DestinacaoTesouraria[]
+  historico           HistoricoFechamento[]
+
+  @@unique([companyId, lojaId, dataReferencia])
+  @@unique([companyId, id])
+  @@index([companyId, lojaId, status, dataReferencia])
+}
+
+model SessaoCaixa {
+  id                  String                    @id @default(uuid()) @db.Uuid
+  companyId           String                    @db.Uuid
+  fechamentoDiarioId  String                    @db.Uuid
+  pontoCaixaId        String                    @db.Uuid
+  operadorId          String?                   @db.Uuid
+  identificadorTurno  String                    @default("UNICO")
+  semMovimento        Boolean                   @default(false)
+  suprimentoInicial   Decimal                   @default(0.00) @db.Decimal(12, 2)
+  totalSangrias       Decimal                   @default(0.00) @db.Decimal(12, 2)
+  fechamentoEmEspecie Decimal                   @default(0.00) @db.Decimal(12, 2)
+  diferencaCaixa      Decimal                   @default(0.00) @db.Decimal(12, 2)
+  justificativaDif    String?
+  valorEsperadoPdv    Decimal?                  @db.Decimal(12, 2)
+  createdAt           DateTime                  @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime                  @updatedAt @db.Timestamptz(6)
+
+  fechamentoDiario    FechamentoDiario          @relation(fields: [companyId, fechamentoDiarioId], references: [companyId, id], onDelete: Cascade)
+  pontoCaixa          PontoCaixa                @relation(fields: [companyId, pontoCaixaId], references: [companyId, id], onDelete: Restrict)
+  operador            User?                     @relation("CashSessionOperator", fields: [operadorId], references: [id], onDelete: SetNull)
+  sangrias            RegistroSangria[]
+  declaracoes         DeclaracaoReceitaSessao[]
+
+  @@unique([companyId, fechamentoDiarioId, pontoCaixaId, identificadorTurno])
+  @@unique([companyId, id])
+  @@index([companyId, operadorId])
+}
+
+model RegistroSangria {
+  id            String      @id @default(uuid()) @db.Uuid
+  companyId     String      @db.Uuid
+  sessaoCaixaId String      @db.Uuid
+  valor         Decimal     @db.Decimal(12, 2)
+  dataHora      DateTime    @default(now()) @db.Timestamptz(6)
+  observacao    String?
+
+  sessaoCaixa   SessaoCaixa @relation(fields: [companyId, sessaoCaixaId], references: [companyId, id], onDelete: Cascade)
+
+  @@unique([companyId, id])
+  @@index([companyId, sessaoCaixaId, dataHora])
+}
+
+model DeclaracaoReceitaSessao {
+  id              String      @id @default(uuid()) @db.Uuid
+  companyId       String      @db.Uuid
+  sessaoCaixaId   String      @db.Uuid
+  meioEntradaId   String      @db.Uuid
+  valorTotal      Decimal     @default(0.00) @db.Decimal(12, 2)
+  valorEsperadoPdv Decimal?   @db.Decimal(12, 2)
+
+  sessaoCaixa     SessaoCaixa @relation(fields: [companyId, sessaoCaixaId], references: [companyId, id], onDelete: Cascade)
+  meioEntrada     MeioEntrada @relation(fields: [companyId, meioEntradaId], references: [companyId, id], onDelete: Restrict)
+  subLancamentos  ItemDeclaracaoReceitaSessao[]
+
+  @@unique([companyId, sessaoCaixaId, meioEntradaId])
+  @@unique([companyId, id])
+  @@index([companyId, meioEntradaId])
+}
+
+model ItemDeclaracaoReceitaSessao {
+  id                        String      @id @default(uuid()) @db.Uuid
+  companyId                 String      @db.Uuid
+  declaracaoReceitaSessaoId String      @db.Uuid
+  valor                     Decimal     @db.Decimal(12, 2)
+  identificadorOrigem       String?
+
+  declaracao                DeclaracaoReceitaSessao @relation(fields: [companyId, declaracaoReceitaSessaoId], references: [companyId, id], onDelete: Cascade)
+
+  @@unique([companyId, id])
+  @@index([companyId, declaracaoReceitaSessaoId])
+}
+
+model DeclaracaoReceitaAvulsa {
+  id                 String           @id @default(uuid()) @db.Uuid
+  companyId          String           @db.Uuid
+  fechamentoDiarioId String           @db.Uuid
+  meioEntradaId      String           @db.Uuid
+  valor              Decimal          @db.Decimal(12, 2)
+  descricao          String?
+
+  fechamentoDiario   FechamentoDiario @relation(fields: [companyId, fechamentoDiarioId], references: [companyId, id], onDelete: Cascade)
+  meioEntrada        MeioEntrada      @relation(fields: [companyId, meioEntradaId], references: [companyId, id], onDelete: Restrict)
+
+  @@unique([companyId, id])
+  @@index([companyId, fechamentoDiarioId])
+  @@index([companyId, meioEntradaId])
+}
+
+model DestinacaoTesouraria {
+  id                 String           @id @default(uuid()) @db.Uuid
+  companyId          String           @db.Uuid
+  fechamentoDiarioId String           @db.Uuid
+  contaDestino       String
+  valor              Decimal          @db.Decimal(12, 2)
+  observacaoDeposito String?
+  dataTransferencia  DateTime         @db.Date
+
+  fechamentoDiario   FechamentoDiario @relation(fields: [companyId, fechamentoDiarioId], references: [companyId, id], onDelete: Cascade)
+  company            Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, id])
+  @@index([companyId, fechamentoDiarioId, dataTransferencia])
+}
+
+model HistoricoFechamento {
+  id                 String           @id @default(uuid()) @db.Uuid
+  companyId          String           @db.Uuid
+  fechamentoDiarioId String           @db.Uuid
+  entidade           String
+  campoAlterado      String
+  valorAnterior      String?
+  valorNovo          String?
+  usuarioId          String           @db.Uuid
+  justificativa      String?
+  createdAt          DateTime         @default(now()) @db.Timestamptz(6)
+
+  fechamentoDiario   FechamentoDiario @relation(fields: [companyId, fechamentoDiarioId], references: [companyId, id], onDelete: Cascade)
+  usuario            User             @relation(fields: [usuarioId], references: [id], onDelete: Restrict)
+  company            Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, id])
+  @@index([companyId, fechamentoDiarioId, createdAt])
 }

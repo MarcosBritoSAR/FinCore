@@ -10,6 +10,11 @@ const permissions = [
   { key: 'payables:manage', description: 'Cadastrar e processar títulos de contas a pagar.' },
   { key: 'receivables:read', description: 'Consultar títulos e recebimentos de contas a receber.' },
   { key: 'receivables:manage', description: 'Cadastrar e processar títulos de contas a receber.' },
+  { key: 'cash_closing:read', description: 'Consultar fechamentos e sessões de caixa.' },
+  { key: 'cash_closing:manage', description: 'Gerenciar fechamentos, caixas e declarações operacionais.' },
+  { key: 'cash_closing:reopen', description: 'Reabrir fechamentos consolidados com justificativa.' },
+  { key: 'revenue_declaration:read', description: 'Consultar declarações e conciliações de receitas.' },
+  { key: 'revenue_declaration:manage', description: 'Gerenciar modalidades, receitas avulsas e tesouraria.' },
 ];
 
 const roles = [
@@ -17,19 +22,19 @@ const roles = [
     key: 'COMPANY_ADMIN',
     name: 'Administrador da empresa',
     description: 'Administra os usuários e configurações da empresa vinculada.',
-    permissions: ['company:read', 'members:manage', 'audit:read', 'payables:read', 'payables:manage', 'receivables:read', 'receivables:manage'],
+    permissions: ['company:read', 'members:manage', 'audit:read', 'payables:read', 'payables:manage', 'receivables:read', 'receivables:manage', 'cash_closing:read', 'cash_closing:manage', 'cash_closing:reopen', 'revenue_declaration:read', 'revenue_declaration:manage'],
   },
   {
     key: 'FINANCE_USER',
     name: 'Usuário financeiro',
     description: 'Acesso operacional aos módulos da empresa vinculada.',
-    permissions: ['company:read', 'payables:read', 'payables:manage', 'receivables:read', 'receivables:manage'],
+    permissions: ['company:read', 'payables:read', 'payables:manage', 'receivables:read', 'receivables:manage', 'cash_closing:read', 'cash_closing:manage', 'revenue_declaration:read', 'revenue_declaration:manage'],
   },
   {
     key: 'AUDITOR',
     name: 'Auditor',
     description: 'Acesso de leitura às informações autorizadas da empresa vinculada.',
-    permissions: ['company:read', 'audit:read', 'payables:read', 'receivables:read'],
+    permissions: ['company:read', 'audit:read', 'payables:read', 'receivables:read', 'cash_closing:read', 'revenue_declaration:read'],
   },
 ];
 

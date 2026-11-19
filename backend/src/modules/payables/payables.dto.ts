@@ -110,6 +110,10 @@ export const payableTitleInputSchema = z.object({
   message: 'Informe se o agente é pessoa física ou jurídica.',
 });
 
+export const payableCatalogInputSchema = z.object({
+  name: z.string().trim().min(2).max(120),
+});
+
 export const holdingInputSchema = z.object({
   cnpjRoot: z.string().regex(/^\d{8}$/, 'Informe os 8 dígitos da raiz do CNPJ.'),
   legalName: z.string().trim().min(2).max(160),
@@ -164,6 +168,7 @@ export const payableReversalInputSchema = z.object({
 
 export type PayableListQuery = z.infer<typeof payableListQuerySchema>;
 export type PayableTitleInput = z.infer<typeof payableTitleInputSchema>;
+export type PayableCatalogInput = z.infer<typeof payableCatalogInputSchema>;
 export type HoldingInput = z.infer<typeof holdingInputSchema>;
 export type StoreInput = z.infer<typeof storeInputSchema>;
 export type FinancialAccountInput = z.infer<typeof financialAccountInputSchema>;

@@ -1,10 +1,10 @@
 import { Test } from '@nestjs/testing';
-import { NotFoundException } from '@nestjs/common';
+import { BadRequestException, NotFoundException } from '@nestjs/common';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AuthContext } from '../../common/auth-context';
 import { PrismaService } from '../../prisma/prisma.service';
-import { payableListQuerySchema, storeInputSchema } from './payables.dto';
+import { payableListQuerySchema, payableTitleInputSchema, storeInputSchema } from './payables.dto';
 import { PayablesService } from './payables.service';
 
 const companyId = 'c6cf8c9a-22a3-4f94-b3df-7efdb39808d1';
@@ -112,6 +112,60 @@ describe('PayablesService financial structure', () => {
       data: { companyId, holdingId: holding.id, name: store.name },
     });
     expect(transaction.auditLog.create).toHaveBeenCalledTimes(2);
+    await module.close();
+  });
+
+  it('creates an expense category as an audited company catalog entry', async () => {
+    const category = { id: '39a543eb-3213-43ae-b1bb-e71ae6fd5afe', name: 'Energia elétrica' };
+    const transaction = {
+      financialCategory: { create: vi.fn(async () => category) },
+      auditLog: { create: vi.fn(async () => ({})) },
+    };
+    const database = {
+      $transaction: vi.fn(async (callback: (tx: typeof transaction) => Promise<unknown>) => callback(transaction)),
+    };
+    const module = await Test.createTestingModule({
+      providers: [PayablesService, { provide: PrismaService, useValue: database }],
+    }).compile();
+    const service = module.get(PayablesService);
+
+    await expect(service.createCategory(auth, { name: category.name })).resolves.toEqual(category);
+    expect(transaction.financialCategory.create).toHaveBeenCalledWith({
+      data: { companyId, name: category.name, nature: 'DEVEDORA' },
+      select: { id: true, name: true },
+    });
+    expect(transaction.auditLog.create).toHaveBeenCalledOnce();
+    await module.close();
+  });
+
+  it('rejects a payable category that was not previously registered', async () => {
+    const transaction = {
+      supplier: { findFirst: vi.fn(async () => ({ id: 'supplier-id' })) },
+      financialCategory: { findFirst: vi.fn(async () => null) },
+    };
+    const database = {
+      $transaction: vi.fn(async (callback: (tx: typeof transaction) => Promise<unknown>) => callback(transaction)),
+    };
+    const module = await Test.createTestingModule({
+      providers: [PayablesService, { provide: PrismaService, useValue: database }],
+    }).compile();
+    const service = module.get(PayablesService);
+
+    await expect(service.create(auth, payableTitleInputSchema.parse({
+      documentNumber: 'NF-001',
+      description: 'Conta de energia',
+      issuedAt: '2026-11-16',
+      competenceAt: '2026-11-16',
+      dueAt: '2026-11-30',
+      nominalAmount: '100.00',
+      supplierName: 'Fornecedor cadastrado',
+      storeName: 'Loja Centro',
+      categoryName: 'Categoria avulsa',
+    }))).rejects.toBeInstanceOf(BadRequestException);
+    expect(transaction.financialCategory.findFirst).toHaveBeenCalledWith({
+      where: { companyId, name: 'Categoria avulsa', nature: 'DEVEDORA', active: true },
+      select: { id: true },
+    });
     await module.close();
   });
 });

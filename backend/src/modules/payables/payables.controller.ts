@@ -18,6 +18,7 @@ import {
   financialAccountInputSchema,
   holdingInputSchema,
   payableCancelInputSchema,
+  payableCatalogInputSchema,
   payableListQuerySchema,
   payableRenegotiationInputSchema,
   payableReversalInputSchema,
@@ -27,6 +28,7 @@ import {
   type FinancialAccountInput,
   type HoldingInput,
   type PayableCancelInput,
+  type PayableCatalogInput,
   type PayableListQuery,
   type PayableRenegotiationInput,
   type PayableReversalInput,
@@ -62,6 +64,33 @@ export class PayablesController {
     @Body(new ZodValidationPipe(storeInputSchema)) input: StoreInput,
   ) {
     return this.payables.createStore(auth, input);
+  }
+
+  @Post('suppliers')
+  @RequirePermissions('payables:manage')
+  createSupplier(
+    @CurrentAuth() auth: AuthContext,
+    @Body(new ZodValidationPipe(payableCatalogInputSchema)) input: PayableCatalogInput,
+  ) {
+    return this.payables.createSupplier(auth, input);
+  }
+
+  @Post('categories')
+  @RequirePermissions('payables:manage')
+  createCategory(
+    @CurrentAuth() auth: AuthContext,
+    @Body(new ZodValidationPipe(payableCatalogInputSchema)) input: PayableCatalogInput,
+  ) {
+    return this.payables.createCategory(auth, input);
+  }
+
+  @Post('document-species')
+  @RequirePermissions('payables:manage')
+  createDocumentSpecies(
+    @CurrentAuth() auth: AuthContext,
+    @Body(new ZodValidationPipe(payableCatalogInputSchema)) input: PayableCatalogInput,
+  ) {
+    return this.payables.createDocumentSpecies(auth, input);
   }
 
   @Get('accounts')

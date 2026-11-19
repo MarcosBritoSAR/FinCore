@@ -174,6 +174,20 @@ export const createFinancialAccount = (
   input: { name: string; openingBalance: string; openingDate: string },
 ): Promise<PayableOptions['accounts'][number]> => apiClient.post('/payables/accounts', input);
 
+export type PayableCatalogType = 'supplier' | 'category' | 'documentSpecies';
+
+export const createPayableCatalogEntry = (
+  type: PayableCatalogType,
+  input: { name: string },
+): Promise<PayableParty> => {
+  const paths: Record<PayableCatalogType, string> = {
+    supplier: '/payables/suppliers',
+    category: '/payables/categories',
+    documentSpecies: '/payables/document-species',
+  };
+  return apiClient.post(paths[type], input);
+};
+
 export const settlePayableTitle = (id: string, input: unknown): Promise<PayableTitle> =>
   apiClient.post(`/payables/${id}/settlements`, input);
 

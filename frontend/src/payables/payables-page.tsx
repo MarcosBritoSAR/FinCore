@@ -18,6 +18,7 @@ import {
 
 import { ApiClientError } from '@/lib/api-client';
 import { FinancialStructureSetup } from '@/financial-structure/financial-structure-setup';
+import { PayableCatalogSetup } from './payable-catalog-setup';
 import {
   cancelPayableTitle,
   createFinancialAccount,
@@ -33,6 +34,7 @@ import {
   updatePayableTitle,
   type AccountMovement,
   type PayableFilters,
+  type PayableCatalogType,
   type PayableOptions,
   type PayableSettlement,
   type PayableStatus,
@@ -754,6 +756,13 @@ function TitleDialog({
     originName: title?.origin?.name ?? '',
   });
   const update = (key: keyof typeof fields, value: string) => setFields((current) => ({ ...current, [key]: value }));
+  const selectCreatedCatalogEntry = async (type: PayableCatalogType, name: string) => {
+    const field = type === 'supplier'
+      ? 'supplierName'
+      : type === 'category' ? 'categoryName' : 'documentSpeciesName';
+    update(field, name);
+    await onOptionsRefresh();
+  };
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setBusy(true);
@@ -790,12 +799,12 @@ function TitleDialog({
             </select>
           </label>
           <label className="payable-field-wide">Descrição<input required minLength={2} maxLength={240} value={fields.description} onChange={(event) => update('description', event.target.value)} /></label>
-          <label>Fornecedor<input required list="payable-suppliers" value={fields.supplierName} onChange={(event) => update('supplierName', event.target.value)} />{datalist('payable-suppliers', options?.suppliers)}</label>
+          <label>Fornecedor<select required value={fields.supplierName} onChange={(event) => update('supplierName', event.target.value)}><option value="" disabled>Selecione</option>{options?.suppliers.map((supplier) => <option key={supplier.id} value={supplier.name}>{supplier.name}</option>)}</select></label>
           <label>Loja<select required value={fields.storeName} onChange={(event) => update('storeName', event.target.value)}><option value="" disabled>Selecione</option>{options?.stores.map((store) => <option key={store.id} value={store.name}>{store.name}</option>)}</select></label>
           <label>Agente<input list="payable-agents" value={fields.agentName} onChange={(event) => update('agentName', event.target.value)} />{datalist('payable-agents', options?.agents)}</label>
           <label>Tipo de pessoa do agente<select required={Boolean(fields.agentName.trim())} value={fields.agentPersonType} onChange={(event) => update('agentPersonType', event.target.value)}><option value="">Não se aplica</option><option value="INDIVIDUAL">Pessoa física</option><option value="LEGAL_ENTITY">Pessoa jurídica</option></select></label>
-          <label>Categoria<input required list="payable-categories" value={fields.categoryName} onChange={(event) => update('categoryName', event.target.value)} />{datalist('payable-categories', options?.categories)}</label>
-          <label>Espécie do documento<input list="payable-species" value={fields.documentSpeciesName} onChange={(event) => update('documentSpeciesName', event.target.value)} />{datalist('payable-species', options?.documentSpecies)}</label>
+          <label>Categoria<select required value={fields.categoryName} onChange={(event) => update('categoryName', event.target.value)}><option value="" disabled>Selecione</option>{options?.categories.map((category) => <option key={category.id} value={category.name}>{category.name}</option>)}</select></label>
+          <label>Espécie do documento<select value={fields.documentSpeciesName} onChange={(event) => update('documentSpeciesName', event.target.value)}><option value="">Não se aplica</option>{options?.documentSpecies.map((species) => <option key={species.id} value={species.name}>{species.name}</option>)}</select></label>
           <label>Origem<input list="payable-origins" value={fields.originName} onChange={(event) => update('originName', event.target.value)} />{datalist('payable-origins', options?.origins)}</label>
           <label>Valor nominal<input required inputMode="decimal" placeholder="0,00" value={fields.nominalAmount} onChange={(event) => update('nominalAmount', event.target.value)} /></label>
           <label>Data de emissão<input required type="date" value={fields.issuedAt} onChange={(event) => update('issuedAt', event.target.value)} /></label>
@@ -803,6 +812,7 @@ function TitleDialog({
           <label>Vencimento<input required type="date" value={fields.dueAt} onChange={(event) => update('dueAt', event.target.value)} /></label>
           <label className="payable-field-wide">Chave NF-e (opcional, 44 dígitos)<input maxLength={44} inputMode="numeric" value={fields.nfAccessKey} onChange={(event) => update('nfAccessKey', event.target.value)} /></label>
         </div>
+        <PayableCatalogSetup onCreated={selectCreatedCatalogEntry} />
         <FinancialStructureSetup
           holdings={options?.holdings ?? []}
           onCreated={async (store) => {
@@ -891,7 +901,6 @@ function SettlementDialog({
       setBusy(false);
     }
   };
-
   return (
     <PayableModal title="Liquidar título" onClose={onClose}>
       <form className="payable-form" onSubmit={(event) => void submit(event)}>
