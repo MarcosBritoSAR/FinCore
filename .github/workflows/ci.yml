@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: fincore
+          POSTGRES_PASSWORD: fincore-ci-only
+          POSTGRES_DB: fincore
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U fincore"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql://fincore:fincore-ci-only@localhost:5432/fincore?schema=public
+      TEST_DATABASE_URL: postgresql://fincore:fincore-ci-only@localhost:5432/fincore_test?schema=public
+      SESSION_SECRET: ci-session-secret-only-for-automated-tests-0123456789
+      CORS_ORIGINS: http://localhost:5173
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run db:generate
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Unit tests
+        run: npm test
+      - name: HTTP tests (mocked database)
+        run: npm run test:e2e
+      - name: Integration tests (PostgreSQL 16, migrations from an empty database)
+        run: npm run test:integration
+      - name: Schema drift check (migrations must match schema.prisma)
+        working-directory: backend
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+        run: npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+      - name: Production build
+        run: npm run build
+
+  images:
+    runs-on: ubuntu-latest
+    needs: verify
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build API image
+        run: docker build -f backend/Dockerfile.prod --target runtime -t fincore-api:${{ github.sha }} .
+      - name: Build migration image
+        run: docker build -f backend/Dockerfile.prod --target migrate -t fincore-migrate:${{ github.sha }} .
+      - name: Build web image
+        run: docker build -f frontend/Dockerfile.prod -t fincore-web:${{ github.sha }} .

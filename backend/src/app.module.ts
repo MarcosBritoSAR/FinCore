@@ -15,6 +15,12 @@ import { PayablesModule } from './modules/payables/payables.module';
 import { ReceivablesModule } from './modules/receivables/receivables.module';
 import { CashClosingModule } from './modules/cash-closing/cash-closing.module';
 import { RevenueDeclarationModule } from './modules/revenue-declaration/revenue-declaration.module';
+import { RegistrationsModule } from './modules/registrations/registrations.module';
+import { TreasuryModule } from './modules/treasury/treasury.module';
+import { ReconciliationModule } from './modules/reconciliation/reconciliation.module';
+import { ReportsModule } from './modules/reports/reports.module';
+import { AccountModule } from './modules/account/account.module';
+import { MembersModule } from './modules/members/members.module';
 import { PrismaModule } from './prisma/prisma.module';
 
 @Module({
@@ -24,7 +30,11 @@ import { PrismaModule } from './prisma/prisma.module';
       envFilePath: [resolve(process.cwd(), '.env'), resolve(process.cwd(), '../.env')],
       validate: validateEnvironment,
     }),
-    ThrottlerModule.forRoot([{ ttl: 60_000, limit: 120 }]),
+    ThrottlerModule.forRoot({
+      throttlers: [{ ttl: 60_000, limit: 120 }],
+      // Only the automated integration suite may bypass rate limiting, and never outside NODE_ENV=test.
+      skipIf: () => process.env.NODE_ENV === 'test' && process.env.FINCORE_DISABLE_THROTTLE === '1',
+    }),
     PrismaModule,
     HealthModule,
     AuthModule,
@@ -34,6 +44,12 @@ import { PrismaModule } from './prisma/prisma.module';
     ReceivablesModule,
     CashClosingModule,
     RevenueDeclarationModule,
+    RegistrationsModule,
+    TreasuryModule,
+    ReconciliationModule,
+    ReportsModule,
+    AccountModule,
+    MembersModule,
   ],
   providers: [
     { provide: APP_GUARD, useClass: ThrottlerGuard },

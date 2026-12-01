@@ -1,0 +1,36 @@
+# syntax=docker/dockerfile:1
+# Production image for the FinCore API. Build from the repository root:
+#   docker build -f backend/Dockerfile.prod -t fincore-api .
+
+FROM node:24-alpine AS build
+WORKDIR /workspace
+COPY package.json package-lock.json ./
+COPY frontend/package.json frontend/package.json
+COPY backend/package.json backend/package.json
+RUN npm ci
+COPY tsconfig.json ./
+COPY backend backend
+RUN npm run prisma:generate --workspace backend && npm run build --workspace backend
+
+# One-shot migration image (keeps the Prisma CLI out of the runtime image).
+FROM build AS migrate
+WORKDIR /workspace/backend
+CMD ["npx", "prisma", "migrate", "deploy"]
+
+FROM node:24-alpine AS runtime
+ENV NODE_ENV=production
+WORKDIR /workspace
+COPY package.json package-lock.json ./
+COPY frontend/package.json frontend/package.json
+COPY backend/package.json backend/package.json
+RUN npm ci --omit=dev --workspace backend --include-workspace-root=false && npm cache clean --force
+COPY --from=build /workspace/node_modules/.prisma node_modules/.prisma
+COPY --from=build /workspace/node_modules/@prisma/client node_modules/@prisma/client
+COPY --from=build /workspace/backend/dist backend/dist
+COPY backend/prisma backend/prisma
+WORKDIR /workspace/backend
+USER node
+EXPOSE 3000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD wget -qO- http://127.0.0.1:3000/api/health >/dev/null || exit 1
+CMD ["node", "dist/main.js"]

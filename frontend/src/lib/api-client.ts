@@ -8,12 +8,15 @@ export interface AuthSession {
   user: { id: string; email: string; name: string };
   company: CompanySummary;
   permissions: string[];
+  mustChangePassword?: boolean;
+  mfaEnabled?: boolean;
 }
 
 export interface LoginInput {
   email: string;
   password: string;
   companyId?: string;
+  totpCode?: string;
 }
 
 interface ApiEnvelope<T> {
@@ -70,6 +73,15 @@ export class ApiClient {
     return session;
   }
 
+  async switchCompany(companyId: string): Promise<AuthSession> {
+    const session = await this.request<AuthSession>('/auth/switch-company', {
+      method: 'POST',
+      body: JSON.stringify({ companyId }),
+    });
+    this.setSession(session);
+    return session;
+  }
+
   async logout(): Promise<void> {
     await this.request<{ loggedOut: true }>('/auth/logout', { method: 'POST' });
     this.clearSession();
@@ -85,6 +97,10 @@ export class ApiClient {
 
   patch<T>(path: string, body: unknown): Promise<T> {
     return this.request<T>(path, { method: 'PATCH', body: JSON.stringify(body) });
+  }
+
+  delete<T>(path: string): Promise<T> {
+    return this.request<T>(path, { method: 'DELETE' });
   }
 
   private async request<T>(
@@ -130,9 +146,13 @@ export class ApiClient {
       const errorBody = payload as ApiErrorBody;
       const apiError = errorBody?.error;
 
-      if (response.status === 401) {
+      // A 401 on the login form is a credential error, not an expired session.
+      if (response.status === 401 && authenticated) {
         this.clearSession();
         window.dispatchEvent(new Event('fincore:session-expired'));
+      }
+      if (response.status === 403 && apiError?.code === 'PASSWORD_CHANGE_REQUIRED') {
+        window.dispatchEvent(new Event('fincore:password-change-required'));
       }
 
       const message = Array.isArray(apiError?.message)

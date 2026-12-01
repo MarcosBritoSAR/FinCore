@@ -7,6 +7,9 @@ export interface AuthContext {
   companyName: string;
   permissions: string[];
   csrfToken: string;
+  roleKey?: string;
+  mustChangePassword?: boolean;
+  mfaEnabled?: boolean;
 }
 
 declare global {

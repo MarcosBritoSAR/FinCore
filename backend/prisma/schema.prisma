@@ -40,6 +40,17 @@ enum AccountMovementType {
   PAYABLE_REVERSAL
   RECEIVABLE_SETTLEMENT
   RECEIVABLE_REVERSAL
+  TRANSFER_OUT
+  TRANSFER_IN
+  TRANSFER_REVERSAL_OUT
+  TRANSFER_REVERSAL_IN
+  BANK_ADJUSTMENT
+}
+
+enum BankStatementLineStatus {
+  PENDING
+  RECONCILED
+  IGNORED
 }
 
 enum FinancialCategoryNature {
@@ -69,62 +80,78 @@ enum StatusFechamentoDia {
 }
 
 model Company {
-  id          String      @id @default(uuid()) @db.Uuid
-  name        String
-  slug        String      @unique
-  active      Boolean     @default(true)
-  createdAt   DateTime    @default(now()) @db.Timestamptz(6)
-  updatedAt   DateTime    @updatedAt @db.Timestamptz(6)
-  memberships Membership[]
-  sessions    Session[]
-  auditLogs   AuditLog[]
-  suppliers   Supplier[]
-  stores      Store[]
-  holdings    Holding[]
-  categories  FinancialCategory[]
-  documentSpecies DocumentSpecies[]
-  agents      Agent[]
-  origins     PayableOrigin[]
-  financialAccounts FinancialAccount[]
-  payableTitles PayableTitle[]
-  payableSettlements PayableSettlement[]
-  payableReversals PayableReversal[]
-  receivableCustomers Customer[]
-  receivableTitles ReceivableTitle[]
+  id                    String                 @id @default(uuid()) @db.Uuid
+  name                  String
+  slug                  String                 @unique
+  active                Boolean                @default(true)
+  createdAt             DateTime               @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime               @updatedAt @db.Timestamptz(6)
+  memberships           Membership[]
+  sessions              Session[]
+  auditLogs             AuditLog[]
+  suppliers             Supplier[]
+  stores                Store[]
+  holdings              Holding[]
+  categories            FinancialCategory[]
+  documentSpecies       DocumentSpecies[]
+  agents                Agent[]
+  origins               PayableOrigin[]
+  financialAccounts     FinancialAccount[]
+  payableTitles         PayableTitle[]
+  payableSettlements    PayableSettlement[]
+  payableReversals      PayableReversal[]
+  receivableCustomers   Customer[]
+  receivableTitles      ReceivableTitle[]
   receivableSettlements ReceivableSettlement[]
-  receivableReversals ReceivableReversal[]
-  accountMovements AccountMovement[]
-  pontosCaixa PontoCaixa[]
-  meiosEntrada MeioEntrada[]
-  fechamentosDiarios FechamentoDiario[]
+  receivableReversals   ReceivableReversal[]
+  accountMovements      AccountMovement[]
+  pontosCaixa           PontoCaixa[]
+  meiosEntrada          MeioEntrada[]
+  fechamentosDiarios    FechamentoDiario[]
   destinacoesTesouraria DestinacaoTesouraria[]
-  historicosFechamento HistoricoFechamento[]
+  historicosFechamento  HistoricoFechamento[]
+  despesasCaixa         DespesaCaixa[]
+  accountTransfers      AccountTransfer[]
+  bankStatements        BankStatement[]
+  bankStatementLines    BankStatementLine[]
 
   @@index([active])
 }
 
 model User {
-  id           String       @id @default(uuid()) @db.Uuid
-  email        String       @unique
-  name         String
-  passwordHash String
-  active       Boolean      @default(true)
-  createdAt    DateTime     @default(now()) @db.Timestamptz(6)
-  updatedAt    DateTime     @updatedAt @db.Timestamptz(6)
-  memberships  Membership[]
-  sessions     Session[]
-  auditLogs    AuditLog[]
-  createdPayableTitles PayableTitle[] @relation("PayableTitleCreator")
-  updatedPayableTitles PayableTitle[] @relation("PayableTitleUpdater")
-  payableSettlements PayableSettlement[]
-  payableReversals PayableReversal[]
-  createdReceivableTitles ReceivableTitle[] @relation("ReceivableTitleCreator")
-  updatedReceivableTitles ReceivableTitle[] @relation("ReceivableTitleUpdater")
-  receivableSettlements ReceivableSettlement[]
-  receivableReversals ReceivableReversal[]
-  accountMovements AccountMovement[]
-  sessoesCaixaOperadas SessaoCaixa[] @relation("CashSessionOperator")
-  historicosFechamento HistoricoFechamento[]
+  id                      String                 @id @default(uuid()) @db.Uuid
+  email                   String                 @unique
+  name                    String
+  passwordHash            String
+  active                  Boolean                @default(true)
+  mustChangePassword      Boolean                @default(false)
+  passwordChangedAt       DateTime?              @db.Timestamptz(6)
+  mfaEnabled              Boolean                @default(false)
+  mfaSecret               String?
+  mfaPendingSecret        String?
+  failedLoginCount        Int                    @default(0)
+  lockedUntil             DateTime?              @db.Timestamptz(6)
+  createdAt               DateTime               @default(now()) @db.Timestamptz(6)
+  updatedAt               DateTime               @updatedAt @db.Timestamptz(6)
+  memberships             Membership[]
+  sessions                Session[]
+  auditLogs               AuditLog[]
+  createdPayableTitles    PayableTitle[]         @relation("PayableTitleCreator")
+  updatedPayableTitles    PayableTitle[]         @relation("PayableTitleUpdater")
+  payableSettlements      PayableSettlement[]
+  payableReversals        PayableReversal[]
+  createdReceivableTitles ReceivableTitle[]      @relation("ReceivableTitleCreator")
+  updatedReceivableTitles ReceivableTitle[]      @relation("ReceivableTitleUpdater")
+  receivableSettlements   ReceivableSettlement[]
+  receivableReversals     ReceivableReversal[]
+  accountMovements        AccountMovement[]
+  sessoesCaixaOperadas    SessaoCaixa[]          @relation("CashSessionOperator")
+  historicosFechamento    HistoricoFechamento[]
+  despesasCaixa           DespesaCaixa[]
+  createdTransfers        AccountTransfer[]      @relation("TransferCreator")
+  reversedTransfers       AccountTransfer[]      @relation("TransferReverser")
+  importedStatements      BankStatement[]
+  reconciledLines         BankStatementLine[]
 
   @@index([active])
 }
@@ -161,10 +188,10 @@ model Permission {
 }
 
 model RolePermission {
-  roleId         String     @db.Uuid
-  permissionKey  String
-  role           Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
-  permission     Permission @relation(fields: [permissionKey], references: [key], onDelete: Restrict)
+  roleId        String     @db.Uuid
+  permissionKey String
+  role          Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission    Permission @relation(fields: [permissionKey], references: [key], onDelete: Restrict)
 
   @@id([roleId, permissionKey])
   @@index([permissionKey])
@@ -222,35 +249,35 @@ model Supplier {
 }
 
 model Holding {
-  id              String   @id @default(uuid()) @db.Uuid
-  companyId       String   @db.Uuid
-  cnpjRoot        String   @db.Char(8)
-  legalName       String   @db.VarChar(160)
-  taxRegime       String   @default("LUCRO REAL") @db.VarChar(40)
-  active          Boolean  @default(true)
-  createdAt       DateTime @default(now()) @db.Timestamptz(6)
-  updatedAt       DateTime @updatedAt @db.Timestamptz(6)
-  company         Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  stores          Store[]
+  id        String   @id @default(uuid()) @db.Uuid
+  companyId String   @db.Uuid
+  cnpjRoot  String   @db.Char(8)
+  legalName String   @db.VarChar(160)
+  taxRegime String   @default("LUCRO REAL") @db.VarChar(40)
+  active    Boolean  @default(true)
+  createdAt DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+  company   Company  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  stores    Store[]
 
   @@unique([companyId, id])
   @@index([companyId, active])
 }
 
 model Store {
-  id        String         @id @default(uuid()) @db.Uuid
-  companyId String         @db.Uuid
-  holdingId String?        @db.Uuid
-  name      String
-  active    Boolean        @default(true)
-  createdAt DateTime       @default(now()) @db.Timestamptz(6)
-  company   Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  holding   Holding?       @relation(fields: [companyId, holdingId], references: [companyId, id], onDelete: Restrict)
-  titles    PayableTitle[]
-  receivableTitles ReceivableTitle[]
-  pontosCaixa PontoCaixa[]
+  id                 String             @id @default(uuid()) @db.Uuid
+  companyId          String             @db.Uuid
+  holdingId          String?            @db.Uuid
+  name               String
+  active             Boolean            @default(true)
+  createdAt          DateTime           @default(now()) @db.Timestamptz(6)
+  company            Company            @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  holding            Holding?           @relation(fields: [companyId, holdingId], references: [companyId, id], onDelete: Restrict)
+  titles             PayableTitle[]
+  receivableTitles   ReceivableTitle[]
+  pontosCaixa        PontoCaixa[]
   fechamentosDiarios FechamentoDiario[]
-  meiosEntrada MeioEntrada[]
+  meiosEntrada       MeioEntrada[]
 
   @@unique([companyId, name])
   @@unique([companyId, id])
@@ -260,19 +287,19 @@ model Store {
 }
 
 model FinancialCategory {
-  id        String         @id @default(uuid()) @db.Uuid
-  companyId String         @db.Uuid
-  parentId  String?        @db.Uuid
-  name      String
-  nature    FinancialCategoryNature @default(DEVEDORA)
-  active    Boolean        @default(true)
-  createdAt DateTime       @default(now()) @db.Timestamptz(6)
-  updatedAt DateTime       @default(now()) @updatedAt @db.Timestamptz(6)
-  company   Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  titles    PayableTitle[]
+  id               String                  @id @default(uuid()) @db.Uuid
+  companyId        String                  @db.Uuid
+  parentId         String?                 @db.Uuid
+  name             String
+  nature           FinancialCategoryNature @default(DEVEDORA)
+  active           Boolean                 @default(true)
+  createdAt        DateTime                @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime                @default(now()) @updatedAt @db.Timestamptz(6)
+  company          Company                 @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  titles           PayableTitle[]
   receivableTitles ReceivableTitle[]
-  parent    FinancialCategory?  @relation("FinancialCategoryTree", fields: [companyId, parentId], references: [companyId, id], onDelete: Restrict)
-  children  FinancialCategory[] @relation("FinancialCategoryTree")
+  parent           FinancialCategory?      @relation("FinancialCategoryTree", fields: [companyId, parentId], references: [companyId, id], onDelete: Restrict)
+  children         FinancialCategory[]     @relation("FinancialCategoryTree")
 
   @@unique([companyId, name, nature])
   @@unique([companyId, id])
@@ -282,13 +309,13 @@ model FinancialCategory {
 }
 
 model DocumentSpecies {
-  id        String         @id @default(uuid()) @db.Uuid
-  companyId String         @db.Uuid
-  name      String
-  active    Boolean        @default(true)
-  createdAt DateTime       @default(now()) @db.Timestamptz(6)
-  company   Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  titles    PayableTitle[]
+  id               String            @id @default(uuid()) @db.Uuid
+  companyId        String            @db.Uuid
+  name             String
+  active           Boolean           @default(true)
+  createdAt        DateTime          @default(now()) @db.Timestamptz(6)
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  titles           PayableTitle[]
   receivableTitles ReceivableTitle[]
 
   @@unique([companyId, name])
@@ -298,16 +325,16 @@ model DocumentSpecies {
 }
 
 model Agent {
-  id          String     @id @default(uuid()) @db.Uuid
-  companyId   String     @db.Uuid
-  name        String     @db.VarChar(160)
-  personType  PersonType?
-  taxDocument String?    @db.VarChar(14)
-  active      Boolean    @default(true)
-  createdAt   DateTime   @default(now()) @db.Timestamptz(6)
-  updatedAt   DateTime   @default(now()) @updatedAt @db.Timestamptz(6)
-  company     Company    @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  payableTitles PayableTitle[]
+  id               String            @id @default(uuid()) @db.Uuid
+  companyId        String            @db.Uuid
+  name             String            @db.VarChar(160)
+  personType       PersonType?
+  taxDocument      String?           @db.VarChar(14)
+  active           Boolean           @default(true)
+  createdAt        DateTime          @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime          @default(now()) @updatedAt @db.Timestamptz(6)
+  company          Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  payableTitles    PayableTitle[]
   receivableTitles ReceivableTitle[]
 
   @@unique([companyId, name])
@@ -330,18 +357,22 @@ model PayableOrigin {
 }
 
 model FinancialAccount {
-  id             String            @id @default(uuid()) @db.Uuid
-  companyId      String            @db.Uuid
-  name           String
-  openingDate    DateTime          @db.Date
-  active         Boolean           @default(true)
-  createdAt      DateTime          @default(now()) @db.Timestamptz(6)
-  updatedAt      DateTime          @updatedAt @db.Timestamptz(6)
-  company        Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  movements      AccountMovement[]
-  settlements    PayableSettlement[]
+  id                    String                 @id @default(uuid()) @db.Uuid
+  companyId             String                 @db.Uuid
+  name                  String
+  openingDate           DateTime               @db.Date
+  active                Boolean                @default(true)
+  createdAt             DateTime               @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime               @updatedAt @db.Timestamptz(6)
+  company               Company                @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  movements             AccountMovement[]
+  settlements           PayableSettlement[]
   receivableSettlements ReceivableSettlement[]
-  meiosEntradaDestino MeioEntrada[]
+  meiosEntradaDestino   MeioEntrada[]
+  transfersOut          AccountTransfer[]      @relation("TransferFrom")
+  transfersIn           AccountTransfer[]      @relation("TransferTo")
+  bankStatements        BankStatement[]
+  bankStatementLines    BankStatementLine[]
 
   @@unique([companyId, name])
   @@unique([companyId, id])
@@ -349,42 +380,42 @@ model FinancialAccount {
 }
 
 model PayableTitle {
-  id                    String                   @id @default(uuid()) @db.Uuid
-  companyId             String                   @db.Uuid
-  documentNumber        String
-  activeDocumentKey     String?
-  description           String
-  type                  PayableTitleType         @default(EFFECTIVE)
-  status                PayableTitleStatus       @default(OPEN)
-  issuedAt              DateTime                 @db.Date
-  competenceAt          DateTime                 @db.Date
-  dueAt                 DateTime                 @db.Date
-  nominalAmount         Decimal                  @db.Decimal(15, 2)
-  nfAccessKey           String?
-  supplierId            String                   @db.Uuid
-  storeId               String?                  @db.Uuid
-  categoryId            String                   @db.Uuid
-  documentSpeciesId     String?                  @db.Uuid
-  originId              String?                  @db.Uuid
-  lastSettlementAt      DateTime?                @db.Date
-  replacesTitleId       String?                  @db.Uuid
-  createdById           String                   @db.Uuid
-  updatedById           String                   @db.Uuid
-  createdAt             DateTime                 @default(now()) @db.Timestamptz(6)
-  updatedAt             DateTime                 @updatedAt @db.Timestamptz(6)
-  company               Company                  @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  agentId               String?                  @db.Uuid
-  supplier              Supplier                 @relation(fields: [companyId, supplierId], references: [companyId, id], onDelete: Restrict)
-  store                 Store?                   @relation(fields: [companyId, storeId], references: [companyId, id], onDelete: Restrict)
-  agent                 Agent?                   @relation(fields: [companyId, agentId], references: [companyId, id], onDelete: Restrict)
-  category              FinancialCategory        @relation(fields: [companyId, categoryId], references: [companyId, id], onDelete: Restrict)
-  documentSpecies       DocumentSpecies?         @relation(fields: [companyId, documentSpeciesId], references: [companyId, id], onDelete: Restrict)
-  origin                PayableOrigin?           @relation(fields: [companyId, originId], references: [companyId, id], onDelete: Restrict)
-  createdBy             User                     @relation("PayableTitleCreator", fields: [createdById], references: [id], onDelete: Restrict)
-  updatedBy             User                     @relation("PayableTitleUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
-  settlements           PayableSettlement[]
-  replacesTitle         PayableTitle?            @relation("PayableRenegotiation", fields: [companyId, replacesTitleId], references: [companyId, id], onDelete: Restrict)
-  replacementTitle      PayableTitle?            @relation("PayableRenegotiation")
+  id                String              @id @default(uuid()) @db.Uuid
+  companyId         String              @db.Uuid
+  documentNumber    String
+  activeDocumentKey String?
+  description       String
+  type              PayableTitleType    @default(EFFECTIVE)
+  status            PayableTitleStatus  @default(OPEN)
+  issuedAt          DateTime            @db.Date
+  competenceAt      DateTime            @db.Date
+  dueAt             DateTime            @db.Date
+  nominalAmount     Decimal             @db.Decimal(15, 2)
+  nfAccessKey       String?
+  supplierId        String              @db.Uuid
+  storeId           String?             @db.Uuid
+  categoryId        String              @db.Uuid
+  documentSpeciesId String?             @db.Uuid
+  originId          String?             @db.Uuid
+  lastSettlementAt  DateTime?           @db.Date
+  replacesTitleId   String?             @db.Uuid
+  createdById       String              @db.Uuid
+  updatedById       String              @db.Uuid
+  createdAt         DateTime            @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime            @updatedAt @db.Timestamptz(6)
+  company           Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  agentId           String?             @db.Uuid
+  supplier          Supplier            @relation(fields: [companyId, supplierId], references: [companyId, id], onDelete: Restrict)
+  store             Store?              @relation(fields: [companyId, storeId], references: [companyId, id], onDelete: Restrict)
+  agent             Agent?              @relation(fields: [companyId, agentId], references: [companyId, id], onDelete: Restrict)
+  category          FinancialCategory   @relation(fields: [companyId, categoryId], references: [companyId, id], onDelete: Restrict)
+  documentSpecies   DocumentSpecies?    @relation(fields: [companyId, documentSpeciesId], references: [companyId, id], onDelete: Restrict)
+  origin            PayableOrigin?      @relation(fields: [companyId, originId], references: [companyId, id], onDelete: Restrict)
+  createdBy         User                @relation("PayableTitleCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy         User                @relation("PayableTitleUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  settlements       PayableSettlement[]
+  replacesTitle     PayableTitle?       @relation("PayableRenegotiation", fields: [companyId, replacesTitleId], references: [companyId, id], onDelete: Restrict)
+  replacementTitle  PayableTitle?       @relation("PayableRenegotiation")
 
   @@unique([companyId, activeDocumentKey])
   @@unique([companyId, id])
@@ -400,25 +431,25 @@ model PayableTitle {
 }
 
 model PayableSettlement {
-  id             String             @id @default(uuid()) @db.Uuid
-  companyId      String             @db.Uuid
-  titleId        String             @db.Uuid
-  accountId      String             @db.Uuid
-  paymentDate    DateTime           @db.Date
+  id             String           @id @default(uuid()) @db.Uuid
+  companyId      String           @db.Uuid
+  titleId        String           @db.Uuid
+  accountId      String           @db.Uuid
+  paymentDate    DateTime         @db.Date
   paymentMethod  String
-  amount         Decimal            @db.Decimal(15, 2)
-  additions      Decimal            @default(0) @db.Decimal(15, 2)
-  fine           Decimal            @default(0) @db.Decimal(15, 2)
-  interest       Decimal            @default(0) @db.Decimal(15, 2)
-  discount       Decimal            @default(0) @db.Decimal(15, 2)
-  remainingAfter Decimal            @db.Decimal(15, 2)
+  amount         Decimal          @db.Decimal(15, 2)
+  additions      Decimal          @default(0) @db.Decimal(15, 2)
+  fine           Decimal          @default(0) @db.Decimal(15, 2)
+  interest       Decimal          @default(0) @db.Decimal(15, 2)
+  discount       Decimal          @default(0) @db.Decimal(15, 2)
+  remainingAfter Decimal          @db.Decimal(15, 2)
   idempotencyKey String
-  createdById    String             @db.Uuid
-  createdAt      DateTime           @default(now()) @db.Timestamptz(6)
-  company        Company            @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  title          PayableTitle       @relation(fields: [companyId, titleId], references: [companyId, id], onDelete: Restrict)
-  account        FinancialAccount   @relation(fields: [companyId, accountId], references: [companyId, id], onDelete: Restrict)
-  createdBy      User               @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdById    String           @db.Uuid
+  createdAt      DateTime         @default(now()) @db.Timestamptz(6)
+  company        Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  title          PayableTitle     @relation(fields: [companyId, titleId], references: [companyId, id], onDelete: Restrict)
+  account        FinancialAccount @relation(fields: [companyId, accountId], references: [companyId, id], onDelete: Restrict)
+  createdBy      User             @relation(fields: [createdById], references: [id], onDelete: Restrict)
   reversal       PayableReversal?
 
   @@unique([companyId, idempotencyKey])
@@ -428,16 +459,16 @@ model PayableSettlement {
 }
 
 model PayableReversal {
-  id             String           @id @default(uuid()) @db.Uuid
-  companyId      String           @db.Uuid
-  settlementId   String           @db.Uuid
+  id             String            @id @default(uuid()) @db.Uuid
+  companyId      String            @db.Uuid
+  settlementId   String            @db.Uuid
   reason         String
   idempotencyKey String
-  createdById    String           @db.Uuid
-  createdAt      DateTime         @default(now()) @db.Timestamptz(6)
-  company        Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  createdById    String            @db.Uuid
+  createdAt      DateTime          @default(now()) @db.Timestamptz(6)
+  company        Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
   settlement     PayableSettlement @relation(fields: [companyId, settlementId], references: [companyId, id], onDelete: Restrict)
-  createdBy      User             @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdBy      User              @relation(fields: [createdById], references: [id], onDelete: Restrict)
 
   @@unique([companyId, idempotencyKey])
   @@unique([companyId, settlementId])
@@ -445,38 +476,41 @@ model PayableReversal {
 }
 
 model AccountMovement {
-  id             String              @id @default(uuid()) @db.Uuid
-  companyId      String              @db.Uuid
-  accountId      String              @db.Uuid
-  type           AccountMovementType
-  amount         Decimal             @db.Decimal(15, 2)
-  movementDate   DateTime            @db.Date
-  sourceId       String
-  idempotencyKey String?
-  createdById    String              @db.Uuid
-  createdAt      DateTime            @default(now()) @db.Timestamptz(6)
-  company        Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  account        FinancialAccount    @relation(fields: [companyId, accountId], references: [companyId, id], onDelete: Restrict)
-  createdBy      User                @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  id                String              @id @default(uuid()) @db.Uuid
+  companyId         String              @db.Uuid
+  accountId         String              @db.Uuid
+  type              AccountMovementType
+  amount            Decimal             @db.Decimal(15, 2)
+  movementDate      DateTime            @db.Date
+  sourceId          String
+  description       String?
+  idempotencyKey    String?
+  createdById       String              @db.Uuid
+  createdAt         DateTime            @default(now()) @db.Timestamptz(6)
+  company           Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  account           FinancialAccount    @relation(fields: [companyId, accountId], references: [companyId, id], onDelete: Restrict)
+  createdBy         User                @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  bankStatementLine BankStatementLine?
 
   @@unique([companyId, type, sourceId])
+  @@unique([companyId, id])
   @@unique([companyId, idempotencyKey])
   @@index([companyId, accountId, movementDate])
 }
 
 model Customer {
-  id         String            @id @default(uuid()) @db.Uuid
-  companyId  String            @db.Uuid
-  code       String
-  name       String
-  personType PersonType?
-  taxDocument String?          @db.VarChar(14)
+  id          String            @id @default(uuid()) @db.Uuid
+  companyId   String            @db.Uuid
+  code        String
+  name        String
+  personType  PersonType?
+  taxDocument String?           @db.VarChar(14)
   holdingName String?
-  active     Boolean           @default(true)
-  createdAt  DateTime          @default(now()) @db.Timestamptz(6)
-  updatedAt  DateTime          @default(now()) @updatedAt @db.Timestamptz(6)
-  company    Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  titles     ReceivableTitle[]
+  active      Boolean           @default(true)
+  createdAt   DateTime          @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime          @default(now()) @updatedAt @db.Timestamptz(6)
+  company     Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  titles      ReceivableTitle[]
 
   @@unique([companyId, code])
   @@unique([companyId, id])
@@ -486,43 +520,43 @@ model Customer {
 }
 
 model ReceivableTitle {
-  id                   String                  @id @default(uuid()) @db.Uuid
-  companyId            String                  @db.Uuid
-  documentNumber       String
-  activeDocumentKey    String?
-  description          String
-  type                 ReceivableTitleType     @default(EFFECTIVE)
-  status               ReceivableTitleStatus   @default(OPEN)
-  issuedAt             DateTime                @db.Date
-  competenceAt         DateTime                @db.Date
-  dueAt                DateTime                @db.Date
-  nominalAmount        Decimal                 @db.Decimal(15, 2)
-  customerId           String                  @db.Uuid
-  storeId              String?                 @db.Uuid
-  agentId              String?                 @db.Uuid
-  categoryId           String                  @db.Uuid
-  documentSpeciesId    String?                 @db.Uuid
-  costCenterName       String?
-  documentOriginName   String?
-  ourNumber            String?
-  notes                String?
-  lastSettlementAt     DateTime?               @db.Date
-  replacesTitleId      String?                 @db.Uuid
-  createdById          String                  @db.Uuid
-  updatedById          String                  @db.Uuid
-  createdAt            DateTime                @default(now()) @db.Timestamptz(6)
-  updatedAt            DateTime                @updatedAt @db.Timestamptz(6)
-  company              Company                 @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  customer             Customer                @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict)
-  store                Store?                  @relation(fields: [companyId, storeId], references: [companyId, id], onDelete: Restrict)
-  agent                Agent?                  @relation(fields: [companyId, agentId], references: [companyId, id], onDelete: Restrict)
-  category             FinancialCategory       @relation(fields: [companyId, categoryId], references: [companyId, id], onDelete: Restrict)
-  documentSpecies      DocumentSpecies?        @relation(fields: [companyId, documentSpeciesId], references: [companyId, id], onDelete: Restrict)
-  createdBy            User                    @relation("ReceivableTitleCreator", fields: [createdById], references: [id], onDelete: Restrict)
-  updatedBy            User                    @relation("ReceivableTitleUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
-  settlements          ReceivableSettlement[]
-  replacesTitle        ReceivableTitle?        @relation("ReceivableRenegotiation", fields: [companyId, replacesTitleId], references: [companyId, id], onDelete: Restrict)
-  replacementTitle     ReceivableTitle?        @relation("ReceivableRenegotiation")
+  id                 String                 @id @default(uuid()) @db.Uuid
+  companyId          String                 @db.Uuid
+  documentNumber     String
+  activeDocumentKey  String?
+  description        String
+  type               ReceivableTitleType    @default(EFFECTIVE)
+  status             ReceivableTitleStatus  @default(OPEN)
+  issuedAt           DateTime               @db.Date
+  competenceAt       DateTime               @db.Date
+  dueAt              DateTime               @db.Date
+  nominalAmount      Decimal                @db.Decimal(15, 2)
+  customerId         String                 @db.Uuid
+  storeId            String?                @db.Uuid
+  agentId            String?                @db.Uuid
+  categoryId         String                 @db.Uuid
+  documentSpeciesId  String?                @db.Uuid
+  costCenterName     String?
+  documentOriginName String?
+  ourNumber          String?
+  notes              String?
+  lastSettlementAt   DateTime?              @db.Date
+  replacesTitleId    String?                @db.Uuid
+  createdById        String                 @db.Uuid
+  updatedById        String                 @db.Uuid
+  createdAt          DateTime               @default(now()) @db.Timestamptz(6)
+  updatedAt          DateTime               @updatedAt @db.Timestamptz(6)
+  company            Company                @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  customer           Customer               @relation(fields: [companyId, customerId], references: [companyId, id], onDelete: Restrict)
+  store              Store?                 @relation(fields: [companyId, storeId], references: [companyId, id], onDelete: Restrict)
+  agent              Agent?                 @relation(fields: [companyId, agentId], references: [companyId, id], onDelete: Restrict)
+  category           FinancialCategory      @relation(fields: [companyId, categoryId], references: [companyId, id], onDelete: Restrict)
+  documentSpecies    DocumentSpecies?       @relation(fields: [companyId, documentSpeciesId], references: [companyId, id], onDelete: Restrict)
+  createdBy          User                   @relation("ReceivableTitleCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  updatedBy          User                   @relation("ReceivableTitleUpdater", fields: [updatedById], references: [id], onDelete: Restrict)
+  settlements        ReceivableSettlement[]
+  replacesTitle      ReceivableTitle?       @relation("ReceivableRenegotiation", fields: [companyId, replacesTitleId], references: [companyId, id], onDelete: Restrict)
+  replacementTitle   ReceivableTitle?       @relation("ReceivableRenegotiation")
 
   @@unique([companyId, activeDocumentKey])
   @@unique([companyId, id])
@@ -539,21 +573,21 @@ model ReceivableTitle {
 }
 
 model ReceivableSettlement {
-  id             String               @id @default(uuid()) @db.Uuid
-  companyId      String               @db.Uuid
-  titleId        String               @db.Uuid
-  accountId      String               @db.Uuid
-  paymentDate    DateTime             @db.Date
+  id             String              @id @default(uuid()) @db.Uuid
+  companyId      String              @db.Uuid
+  titleId        String              @db.Uuid
+  accountId      String              @db.Uuid
+  paymentDate    DateTime            @db.Date
   paymentMethod  String
-  amount         Decimal              @db.Decimal(15, 2)
-  remainingAfter Decimal              @db.Decimal(15, 2)
+  amount         Decimal             @db.Decimal(15, 2)
+  remainingAfter Decimal             @db.Decimal(15, 2)
   idempotencyKey String
-  createdById    String               @db.Uuid
-  createdAt      DateTime             @default(now()) @db.Timestamptz(6)
-  company        Company              @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  title          ReceivableTitle      @relation(fields: [companyId, titleId], references: [companyId, id], onDelete: Restrict)
+  createdById    String              @db.Uuid
+  createdAt      DateTime            @default(now()) @db.Timestamptz(6)
+  company        Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  title          ReceivableTitle     @relation(fields: [companyId, titleId], references: [companyId, id], onDelete: Restrict)
   account        FinancialAccount    @relation(fields: [companyId, accountId], references: [companyId, id], onDelete: Restrict)
-  createdBy      User                 @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdBy      User                @relation(fields: [createdById], references: [id], onDelete: Restrict)
   reversal       ReceivableReversal?
 
   @@unique([companyId, idempotencyKey])
@@ -580,20 +614,20 @@ model ReceivableReversal {
 }
 
 model PontoCaixa {
-  id        String   @id @default(uuid()) @db.Uuid
-  companyId String   @db.Uuid
-  lojaId    String   @db.Uuid
-  codigo    String
-  nome      String
-  descricao String?
-  ordemExibicao Int @default(0)
-  ativo     Boolean  @default(true)
-  createdAt DateTime @default(now()) @db.Timestamptz(6)
-  updatedAt DateTime @updatedAt @db.Timestamptz(6)
+  id            String   @id @default(uuid()) @db.Uuid
+  companyId     String   @db.Uuid
+  lojaId        String   @db.Uuid
+  codigo        String
+  nome          String
+  descricao     String?
+  ordemExibicao Int      @default(0)
+  ativo         Boolean  @default(true)
+  createdAt     DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(6)
 
-  company   Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  loja      Store         @relation(fields: [companyId, lojaId], references: [companyId, id], onDelete: Restrict)
-  sessoes   SessaoCaixa[]
+  company Company       @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  loja    Store         @relation(fields: [companyId, lojaId], references: [companyId, id], onDelete: Restrict)
+  sessoes SessaoCaixa[]
 
   @@unique([companyId, lojaId, codigo])
   @@unique([companyId, lojaId, nome])
@@ -617,11 +651,11 @@ model MeioEntrada {
   createdAt                DateTime        @default(now()) @db.Timestamptz(6)
   updatedAt                DateTime        @updatedAt @db.Timestamptz(6)
 
-  company                  Company         @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  loja                     Store?          @relation(fields: [companyId, lojaId], references: [companyId, id], onDelete: Restrict)
-  contaFinanceiraDestino   FinancialAccount? @relation(fields: [companyId, contaFinanceiraDestinoId], references: [companyId, id], onDelete: Restrict)
-  declaracoesSessao        DeclaracaoReceitaSessao[]
-  declaracoesAvulsas       DeclaracaoReceitaAvulsa[]
+  company                Company                   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  loja                   Store?                    @relation(fields: [companyId, lojaId], references: [companyId, id], onDelete: Restrict)
+  contaFinanceiraDestino FinancialAccount?         @relation(fields: [companyId, contaFinanceiraDestinoId], references: [companyId, id], onDelete: Restrict)
+  declaracoesSessao      DeclaracaoReceitaSessao[]
+  declaracoesAvulsas     DeclaracaoReceitaAvulsa[]
 
   @@unique([companyId, lojaId, nome])
   @@unique([companyId, id])
@@ -629,21 +663,21 @@ model MeioEntrada {
 }
 
 model FechamentoDiario {
-  id                  String                    @id @default(uuid()) @db.Uuid
-  companyId           String                    @db.Uuid
-  lojaId              String                    @db.Uuid
-  dataReferencia      DateTime                  @db.Date
-  status              StatusFechamentoDia       @default(ABERTO)
-  observacaoGeral     String?
-  createdAt           DateTime                  @default(now()) @db.Timestamptz(6)
-  updatedAt           DateTime                  @updatedAt @db.Timestamptz(6)
+  id              String              @id @default(uuid()) @db.Uuid
+  companyId       String              @db.Uuid
+  lojaId          String              @db.Uuid
+  dataReferencia  DateTime            @db.Date
+  status          StatusFechamentoDia @default(ABERTO)
+  observacaoGeral String?
+  createdAt       DateTime            @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime            @updatedAt @db.Timestamptz(6)
 
-  company             Company                   @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  loja                Store                     @relation(fields: [companyId, lojaId], references: [companyId, id], onDelete: Restrict)
-  sessoesCaixa        SessaoCaixa[]
-  receitasAvulsas     DeclaracaoReceitaAvulsa[]
-  destinacoesEspecie  DestinacaoTesouraria[]
-  historico           HistoricoFechamento[]
+  company            Company                   @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  loja               Store                     @relation(fields: [companyId, lojaId], references: [companyId, id], onDelete: Restrict)
+  sessoesCaixa       SessaoCaixa[]
+  receitasAvulsas    DeclaracaoReceitaAvulsa[]
+  destinacoesEspecie DestinacaoTesouraria[]
+  historico          HistoricoFechamento[]
 
   @@unique([companyId, lojaId, dataReferencia])
   @@unique([companyId, id])
@@ -651,27 +685,28 @@ model FechamentoDiario {
 }
 
 model SessaoCaixa {
-  id                  String                    @id @default(uuid()) @db.Uuid
-  companyId           String                    @db.Uuid
-  fechamentoDiarioId  String                    @db.Uuid
-  pontoCaixaId        String                    @db.Uuid
-  operadorId          String?                   @db.Uuid
-  identificadorTurno  String                    @default("UNICO")
-  semMovimento        Boolean                   @default(false)
-  suprimentoInicial   Decimal                   @default(0.00) @db.Decimal(12, 2)
-  totalSangrias       Decimal                   @default(0.00) @db.Decimal(12, 2)
-  fechamentoEmEspecie Decimal                   @default(0.00) @db.Decimal(12, 2)
-  diferencaCaixa      Decimal                   @default(0.00) @db.Decimal(12, 2)
+  id                  String   @id @default(uuid()) @db.Uuid
+  companyId           String   @db.Uuid
+  fechamentoDiarioId  String   @db.Uuid
+  pontoCaixaId        String   @db.Uuid
+  operadorId          String?  @db.Uuid
+  identificadorTurno  String   @default("UNICO")
+  semMovimento        Boolean  @default(false)
+  suprimentoInicial   Decimal  @default(0.00) @db.Decimal(12, 2)
+  totalSangrias       Decimal  @default(0.00) @db.Decimal(12, 2)
+  fechamentoEmEspecie Decimal  @default(0.00) @db.Decimal(12, 2)
+  diferencaCaixa      Decimal  @default(0.00) @db.Decimal(12, 2)
   justificativaDif    String?
-  valorEsperadoPdv    Decimal?                  @db.Decimal(12, 2)
-  createdAt           DateTime                  @default(now()) @db.Timestamptz(6)
-  updatedAt           DateTime                  @updatedAt @db.Timestamptz(6)
+  valorEsperadoPdv    Decimal? @db.Decimal(12, 2)
+  createdAt           DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime @updatedAt @db.Timestamptz(6)
 
-  fechamentoDiario    FechamentoDiario          @relation(fields: [companyId, fechamentoDiarioId], references: [companyId, id], onDelete: Cascade)
-  pontoCaixa          PontoCaixa                @relation(fields: [companyId, pontoCaixaId], references: [companyId, id], onDelete: Restrict)
-  operador            User?                     @relation("CashSessionOperator", fields: [operadorId], references: [id], onDelete: SetNull)
-  sangrias            RegistroSangria[]
-  declaracoes         DeclaracaoReceitaSessao[]
+  fechamentoDiario FechamentoDiario          @relation(fields: [companyId, fechamentoDiarioId], references: [companyId, id], onDelete: Cascade)
+  pontoCaixa       PontoCaixa                @relation(fields: [companyId, pontoCaixaId], references: [companyId, id], onDelete: Restrict)
+  operador         User?                     @relation("CashSessionOperator", fields: [operadorId], references: [id], onDelete: SetNull)
+  sangrias         RegistroSangria[]
+  declaracoes      DeclaracaoReceitaSessao[]
+  despesas         DespesaCaixa[]
 
   @@unique([companyId, fechamentoDiarioId, pontoCaixaId, identificadorTurno])
   @@unique([companyId, id])
@@ -679,30 +714,30 @@ model SessaoCaixa {
 }
 
 model RegistroSangria {
-  id            String      @id @default(uuid()) @db.Uuid
-  companyId     String      @db.Uuid
-  sessaoCaixaId String      @db.Uuid
-  valor         Decimal     @db.Decimal(12, 2)
-  dataHora      DateTime    @default(now()) @db.Timestamptz(6)
+  id            String   @id @default(uuid()) @db.Uuid
+  companyId     String   @db.Uuid
+  sessaoCaixaId String   @db.Uuid
+  valor         Decimal  @db.Decimal(12, 2)
+  dataHora      DateTime @default(now()) @db.Timestamptz(6)
   observacao    String?
 
-  sessaoCaixa   SessaoCaixa @relation(fields: [companyId, sessaoCaixaId], references: [companyId, id], onDelete: Cascade)
+  sessaoCaixa SessaoCaixa @relation(fields: [companyId, sessaoCaixaId], references: [companyId, id], onDelete: Cascade)
 
   @@unique([companyId, id])
   @@index([companyId, sessaoCaixaId, dataHora])
 }
 
 model DeclaracaoReceitaSessao {
-  id              String      @id @default(uuid()) @db.Uuid
-  companyId       String      @db.Uuid
-  sessaoCaixaId   String      @db.Uuid
-  meioEntradaId   String      @db.Uuid
-  valorTotal      Decimal     @default(0.00) @db.Decimal(12, 2)
-  valorEsperadoPdv Decimal?   @db.Decimal(12, 2)
+  id               String   @id @default(uuid()) @db.Uuid
+  companyId        String   @db.Uuid
+  sessaoCaixaId    String   @db.Uuid
+  meioEntradaId    String   @db.Uuid
+  valorTotal       Decimal  @default(0.00) @db.Decimal(12, 2)
+  valorEsperadoPdv Decimal? @db.Decimal(12, 2)
 
-  sessaoCaixa     SessaoCaixa @relation(fields: [companyId, sessaoCaixaId], references: [companyId, id], onDelete: Cascade)
-  meioEntrada     MeioEntrada @relation(fields: [companyId, meioEntradaId], references: [companyId, id], onDelete: Restrict)
-  subLancamentos  ItemDeclaracaoReceitaSessao[]
+  sessaoCaixa    SessaoCaixa                   @relation(fields: [companyId, sessaoCaixaId], references: [companyId, id], onDelete: Cascade)
+  meioEntrada    MeioEntrada                   @relation(fields: [companyId, meioEntradaId], references: [companyId, id], onDelete: Restrict)
+  subLancamentos ItemDeclaracaoReceitaSessao[]
 
   @@unique([companyId, sessaoCaixaId, meioEntradaId])
   @@unique([companyId, id])
@@ -710,28 +745,28 @@ model DeclaracaoReceitaSessao {
 }
 
 model ItemDeclaracaoReceitaSessao {
-  id                        String      @id @default(uuid()) @db.Uuid
-  companyId                 String      @db.Uuid
-  declaracaoReceitaSessaoId String      @db.Uuid
-  valor                     Decimal     @db.Decimal(12, 2)
+  id                        String  @id @default(uuid()) @db.Uuid
+  companyId                 String  @db.Uuid
+  declaracaoReceitaSessaoId String  @db.Uuid
+  valor                     Decimal @db.Decimal(12, 2)
   identificadorOrigem       String?
 
-  declaracao                DeclaracaoReceitaSessao @relation(fields: [companyId, declaracaoReceitaSessaoId], references: [companyId, id], onDelete: Cascade)
+  declaracao DeclaracaoReceitaSessao @relation(fields: [companyId, declaracaoReceitaSessaoId], references: [companyId, id], onDelete: Cascade)
 
   @@unique([companyId, id])
   @@index([companyId, declaracaoReceitaSessaoId])
 }
 
 model DeclaracaoReceitaAvulsa {
-  id                 String           @id @default(uuid()) @db.Uuid
-  companyId          String           @db.Uuid
-  fechamentoDiarioId String           @db.Uuid
-  meioEntradaId      String           @db.Uuid
-  valor              Decimal          @db.Decimal(12, 2)
+  id                 String  @id @default(uuid()) @db.Uuid
+  companyId          String  @db.Uuid
+  fechamentoDiarioId String  @db.Uuid
+  meioEntradaId      String  @db.Uuid
+  valor              Decimal @db.Decimal(12, 2)
   descricao          String?
 
-  fechamentoDiario   FechamentoDiario @relation(fields: [companyId, fechamentoDiarioId], references: [companyId, id], onDelete: Cascade)
-  meioEntrada        MeioEntrada      @relation(fields: [companyId, meioEntradaId], references: [companyId, id], onDelete: Restrict)
+  fechamentoDiario FechamentoDiario @relation(fields: [companyId, fechamentoDiarioId], references: [companyId, id], onDelete: Cascade)
+  meioEntrada      MeioEntrada      @relation(fields: [companyId, meioEntradaId], references: [companyId, id], onDelete: Restrict)
 
   @@unique([companyId, id])
   @@index([companyId, fechamentoDiarioId])
@@ -739,37 +774,135 @@ model DeclaracaoReceitaAvulsa {
 }
 
 model DestinacaoTesouraria {
-  id                 String           @id @default(uuid()) @db.Uuid
-  companyId          String           @db.Uuid
-  fechamentoDiarioId String           @db.Uuid
+  id                 String   @id @default(uuid()) @db.Uuid
+  companyId          String   @db.Uuid
+  fechamentoDiarioId String   @db.Uuid
   contaDestino       String
-  valor              Decimal          @db.Decimal(12, 2)
+  valor              Decimal  @db.Decimal(12, 2)
   observacaoDeposito String?
-  dataTransferencia  DateTime         @db.Date
+  dataTransferencia  DateTime @db.Date
 
-  fechamentoDiario   FechamentoDiario @relation(fields: [companyId, fechamentoDiarioId], references: [companyId, id], onDelete: Cascade)
-  company            Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  fechamentoDiario FechamentoDiario @relation(fields: [companyId, fechamentoDiarioId], references: [companyId, id], onDelete: Cascade)
+  company          Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
 
   @@unique([companyId, id])
   @@index([companyId, fechamentoDiarioId, dataTransferencia])
 }
 
 model HistoricoFechamento {
-  id                 String           @id @default(uuid()) @db.Uuid
-  companyId          String           @db.Uuid
-  fechamentoDiarioId String           @db.Uuid
+  id                 String   @id @default(uuid()) @db.Uuid
+  companyId          String   @db.Uuid
+  fechamentoDiarioId String   @db.Uuid
   entidade           String
   campoAlterado      String
   valorAnterior      String?
   valorNovo          String?
-  usuarioId          String           @db.Uuid
+  usuarioId          String   @db.Uuid
   justificativa      String?
-  createdAt          DateTime         @default(now()) @db.Timestamptz(6)
+  createdAt          DateTime @default(now()) @db.Timestamptz(6)
 
-  fechamentoDiario   FechamentoDiario @relation(fields: [companyId, fechamentoDiarioId], references: [companyId, id], onDelete: Cascade)
-  usuario            User             @relation(fields: [usuarioId], references: [id], onDelete: Restrict)
-  company            Company           @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  fechamentoDiario FechamentoDiario @relation(fields: [companyId, fechamentoDiarioId], references: [companyId, id], onDelete: Cascade)
+  usuario          User             @relation(fields: [usuarioId], references: [id], onDelete: Restrict)
+  company          Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
 
   @@unique([companyId, id])
   @@index([companyId, fechamentoDiarioId, createdAt])
+}
+
+model DespesaCaixa {
+  id            String   @id @default(uuid()) @db.Uuid
+  companyId     String   @db.Uuid
+  sessaoCaixaId String   @db.Uuid
+  valor         Decimal  @db.Decimal(12, 2)
+  descricao     String
+  documento     String?
+  createdById   String   @db.Uuid
+  createdAt     DateTime @default(now()) @db.Timestamptz(6)
+
+  company     Company     @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  sessaoCaixa SessaoCaixa @relation(fields: [companyId, sessaoCaixaId], references: [companyId, id], onDelete: Cascade)
+  createdBy   User        @relation(fields: [createdById], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, id])
+  @@index([companyId, sessaoCaixaId, createdAt])
+}
+
+model AccountTransfer {
+  id             String    @id @default(uuid()) @db.Uuid
+  companyId      String    @db.Uuid
+  fromAccountId  String    @db.Uuid
+  toAccountId    String    @db.Uuid
+  amount         Decimal   @db.Decimal(15, 2)
+  transferDate   DateTime  @db.Date
+  description    String
+  idempotencyKey String
+  createdById    String    @db.Uuid
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  reversedAt     DateTime? @db.Timestamptz(6)
+  reversedById   String?   @db.Uuid
+  reversalReason String?
+
+  company     Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  fromAccount FinancialAccount @relation("TransferFrom", fields: [companyId, fromAccountId], references: [companyId, id], onDelete: Restrict)
+  toAccount   FinancialAccount @relation("TransferTo", fields: [companyId, toAccountId], references: [companyId, id], onDelete: Restrict)
+  createdBy   User             @relation("TransferCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  reversedBy  User?            @relation("TransferReverser", fields: [reversedById], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, idempotencyKey])
+  @@unique([companyId, id])
+  @@index([companyId, transferDate])
+}
+
+model BankStatement {
+  id            String    @id @default(uuid()) @db.Uuid
+  companyId     String    @db.Uuid
+  accountId     String    @db.Uuid
+  fileName      String
+  fileHash      String    @db.Char(64)
+  bankId        String?
+  bankAccount   String?
+  periodStart   DateTime? @db.Date
+  periodEnd     DateTime? @db.Date
+  ledgerBalance Decimal?  @db.Decimal(15, 2)
+  totalLines    Int       @default(0)
+  newLines      Int       @default(0)
+  importedById  String    @db.Uuid
+  createdAt     DateTime  @default(now()) @db.Timestamptz(6)
+
+  company    Company             @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  account    FinancialAccount    @relation(fields: [companyId, accountId], references: [companyId, id], onDelete: Restrict)
+  importedBy User                @relation(fields: [importedById], references: [id], onDelete: Restrict)
+  lines      BankStatementLine[]
+
+  @@unique([companyId, accountId, fileHash])
+  @@unique([companyId, id])
+  @@index([companyId, accountId, createdAt])
+}
+
+model BankStatementLine {
+  id              String                  @id @default(uuid()) @db.Uuid
+  companyId       String                  @db.Uuid
+  statementId     String                  @db.Uuid
+  accountId       String                  @db.Uuid
+  fitId           String
+  postedAt        DateTime                @db.Date
+  amount          Decimal                 @db.Decimal(15, 2)
+  transactionType String?
+  description     String
+  status          BankStatementLineStatus @default(PENDING)
+  movementId      String?                 @db.Uuid
+  reconciledById  String?                 @db.Uuid
+  reconciledAt    DateTime?               @db.Timestamptz(6)
+  createdAt       DateTime                @default(now()) @db.Timestamptz(6)
+
+  company      Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  statement    BankStatement    @relation(fields: [companyId, statementId], references: [companyId, id], onDelete: Restrict)
+  account      FinancialAccount @relation(fields: [companyId, accountId], references: [companyId, id], onDelete: Restrict)
+  movement     AccountMovement? @relation(fields: [companyId, movementId], references: [companyId, id], onDelete: Restrict)
+  reconciledBy User?            @relation(fields: [reconciledById], references: [id], onDelete: Restrict)
+
+  @@unique([companyId, accountId, fitId])
+  @@unique([companyId, movementId])
+  @@unique([companyId, id])
+  @@index([companyId, accountId, status, postedAt])
 }

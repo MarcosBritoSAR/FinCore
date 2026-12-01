@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import Decimal from 'decimal.js';
 
 import type { AuthContext } from '../../common/auth-context';
+import { todayIso } from '../../common/finance';
 import { PrismaService } from '../../prisma/prisma.service';
 
 type CashflowPoint = {
@@ -34,7 +35,7 @@ export class OverviewService {
   constructor(@Inject(PrismaService) private readonly prisma: PrismaService) {}
 
   async getOverview(auth: AuthContext) {
-    const today = dateOnly(new Date());
+    const today = todayIso();
     const monthStart = `${today.slice(0, 7)}-01`;
     const monthEnd = dateOnly(new Date(Date.UTC(
       Number(today.slice(0, 4)),

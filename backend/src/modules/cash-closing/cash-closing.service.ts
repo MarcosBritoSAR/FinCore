@@ -9,7 +9,10 @@ import Decimal from 'decimal.js';
 
 import type { AuthContext } from '../../common/auth-context';
 import { PrismaService } from '../../prisma/prisma.service';
+import type { Prisma } from '@prisma/client';
+
 import type {
+  CashExpenseInput,
   CashPointInput,
   CashSessionInput,
   ClosingCreateInput,
@@ -185,6 +188,7 @@ export class CashClosingService {
           pontoCaixa: true,
           operador: { select: { id: true, name: true } },
           sangrias: true,
+          despesas: { orderBy: { createdAt: 'asc' } },
           declaracoes: {
             include: { subLancamentos: true, meioEntrada: true },
           },
@@ -245,6 +249,8 @@ export class CashClosingService {
     });
 
     const indicadoresPorSessao: Record<string, Record<string, string>> = {};
+    const despesasPorSessao: Record<string, Array<{ id: string; valor: string; descricao: string; documento: string | null; createdAt: Date }>> = {};
+    let totalDespesasDia = new Decimal(0);
     let totalDinheiro = new Decimal(0);
     let totalCartoes = new Decimal(0);
     let totalPix = new Decimal(0);
@@ -276,8 +282,20 @@ export class CashClosingService {
         (sum, item) => sum.plus(item.valor.toString()),
         new Decimal(0),
       );
+      const despesas = session.despesas.reduce(
+        (sum, item) => sum.plus(item.valor.toString()),
+        new Decimal(0),
+      );
+      totalDespesasDia = totalDespesasDia.plus(despesas);
+      despesasPorSessao[session.id] = session.despesas.map((item) => ({
+        id: item.id,
+        valor: decimalString(item.valor.toString()),
+        descricao: item.descricao,
+        documento: item.documento,
+        createdAt: item.createdAt,
+      }));
       totalCarteiraPrazo = totalCarteiraPrazo.plus(prazo);
-      totalDinheiro = totalDinheiro.plus(fechamentoEspecie).plus(sangrias);
+      totalDinheiro = totalDinheiro.plus(fechamentoEspecie).plus(sangrias).plus(despesas);
       totalCartoes = totalCartoes.plus(debito).plus(credito);
       totalPix = totalPix.plus(pix);
       totalVales = totalVales.plus(vale);
@@ -297,7 +315,9 @@ export class CashClosingService {
         diferencaCaixa: decimalString(diferenca),
         suprimentoInicial: decimalString(session.suprimentoInicial),
         totalSangrias: decimalString(sangrias),
+        totalDespesas: decimalString(despesas),
         fechamentoEmEspecie: decimalString(session.fechamentoEmEspecie),
+        justificativaDif: session.justificativaDif ?? '',
       };
 
       caixasRelatorio.push({
@@ -305,6 +325,7 @@ export class CashClosingService {
         nomeCaixa: session.pontoCaixa.nome,
         operador: session.operador?.name ?? '',
         sangrias: decimalString(sangrias),
+        despesas: decimalString(despesas),
         fechamentoEmEspecie: decimalString(fechamentoEspecie),
         debito: decimalString(debito),
         credito: decimalString(credito),
@@ -326,6 +347,7 @@ export class CashClosingService {
       colunasCaixas,
       linhasMeiosEntrada,
       indicadoresPorSessao,
+      despesasPorSessao,
       resumoFinanceiroPorModalidade: {
         totalEntradasCaixa: decimalString(faturamentoTotal),
         totalCarteiraPrazo: decimalString(totalCarteiraPrazo),
@@ -345,6 +367,7 @@ export class CashClosingService {
           totalPix: decimalString(totalPix),
           totalVales: decimalString(totalVales),
           totalCrediario: decimalString(totalCarteiraPrazo),
+          totalDespesasPagasNoCaixa: decimalString(totalDespesasDia),
           faturamentoTotalDia: decimalString(faturamentoTotal),
         },
       },
@@ -369,16 +392,15 @@ export class CashClosingService {
         _sum: { valor: true },
       });
       const totalSangrias = new Decimal(sangrias._sum.valor?.toString() ?? '0');
-      const cashDeclarations = declarations
+      const cashDeclaration = declarations
         .filter((item) => item.meioEntrada.controlaSangriaGaveta)
         .reduce((sum, item) => sum.plus(item.valorTotal.toString()), new Decimal(0));
-      const cashDeclaration = cashDeclarations;
       const diferenca = calculateCashDifference({
         cashDeclaration,
         closingCash: input.fechamentoEmEspecie,
         totalSangrias,
         initialSupply: input.suprimentoInicial,
-        paidExpenses: this.expensesPlaceholder(),
+        paidExpenses: await this.sumExpenses(tx, auth.companyId, sessionId),
       });
       if (!diferenca.isZero() && !input.justificativaDif?.trim()) {
         throw new BadRequestException('Informe a justificativa da sobra ou quebra.');
@@ -418,8 +440,96 @@ export class CashClosingService {
     });
   }
 
-  private expensesPlaceholder(): Decimal {
-    return new Decimal(0);
+  async addExpense(auth: AuthContext, sessionId: string, input: CashExpenseInput) {
+    const session = await this.prisma.sessaoCaixa.findFirst({
+      where: { id: sessionId, companyId: auth.companyId },
+      include: { fechamentoDiario: true },
+    });
+    if (!session) throw new NotFoundException('Sessao de caixa nao encontrada.');
+    await this.ensureEditable(session.fechamentoDiario.status);
+
+    return this.prisma.$transaction(async (tx) => {
+      const expense = await tx.despesaCaixa.create({
+        data: {
+          companyId: auth.companyId,
+          sessaoCaixaId: sessionId,
+          valor: new Decimal(input.valor),
+          descricao: input.descricao,
+          documento: input.documento,
+          createdById: auth.userId,
+        },
+      });
+      await this.recalculateDifference(tx, auth.companyId, sessionId);
+      await tx.historicoFechamento.create({
+        data: {
+          companyId: auth.companyId,
+          fechamentoDiarioId: session.fechamentoDiarioId,
+          entidade: 'DespesaCaixa',
+          campoAlterado: 'created',
+          valorNovo: `${input.valor} - ${input.descricao}`,
+          usuarioId: auth.userId,
+        },
+      });
+      return { ...expense, valor: expense.valor.toFixed(2) };
+    });
+  }
+
+  async removeExpense(auth: AuthContext, sessionId: string, expenseId: string) {
+    const expense = await this.prisma.despesaCaixa.findFirst({
+      where: { id: expenseId, companyId: auth.companyId, sessaoCaixaId: sessionId },
+      include: { sessaoCaixa: { include: { fechamentoDiario: true } } },
+    });
+    if (!expense) throw new NotFoundException('Despesa de caixa nao encontrada.');
+    await this.ensureEditable(expense.sessaoCaixa.fechamentoDiario.status);
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.despesaCaixa.delete({ where: { id: expenseId } });
+      await this.recalculateDifference(tx, auth.companyId, sessionId);
+      await tx.historicoFechamento.create({
+        data: {
+          companyId: auth.companyId,
+          fechamentoDiarioId: expense.sessaoCaixa.fechamentoDiarioId,
+          entidade: 'DespesaCaixa',
+          campoAlterado: 'deleted',
+          valorAnterior: `${expense.valor.toFixed(2)} - ${expense.descricao}`,
+          usuarioId: auth.userId,
+        },
+      });
+      return { removed: true };
+    });
+  }
+
+  private async sumExpenses(tx: Prisma.TransactionClient, companyId: string, sessionId: string): Promise<Decimal> {
+    const aggregate = await tx.despesaCaixa.aggregate({
+      where: { companyId, sessaoCaixaId: sessionId },
+      _sum: { valor: true },
+    });
+    return new Decimal(aggregate._sum.valor?.toString() ?? '0');
+  }
+
+  /** Recomputes the stored cash difference after sangrias or expenses change. */
+  private async recalculateDifference(tx: Prisma.TransactionClient, companyId: string, sessionId: string) {
+    const session = await tx.sessaoCaixa.findFirstOrThrow({ where: { companyId, id: sessionId } });
+    const declarations = await tx.declaracaoReceitaSessao.findMany({
+      where: { companyId, sessaoCaixaId: sessionId, meioEntrada: { controlaSangriaGaveta: true } },
+      select: { valorTotal: true },
+    });
+    const sangrias = await tx.registroSangria.aggregate({
+      where: { companyId, sessaoCaixaId: sessionId },
+      _sum: { valor: true },
+    });
+    const totalSangrias = new Decimal(sangrias._sum.valor?.toString() ?? '0');
+    const diferenca = calculateCashDifference({
+      cashDeclaration: declarations.reduce((sum, item) => sum.plus(item.valorTotal.toString()), new Decimal(0)),
+      closingCash: session.fechamentoEmEspecie.toString(),
+      totalSangrias,
+      initialSupply: session.suprimentoInicial.toString(),
+      paidExpenses: await this.sumExpenses(tx, companyId, sessionId),
+    });
+    await tx.sessaoCaixa.update({
+      where: { id: sessionId },
+      data: { totalSangrias, diferencaCaixa: diferenca },
+    });
   }
 
   async addSangria(auth: AuthContext, sessionId: string, input: SangriaInput) {
@@ -440,14 +550,7 @@ export class CashClosingService {
           dataHora: input.dataHora ? new Date(input.dataHora) : new Date(),
         },
       });
-      const aggregate = await tx.registroSangria.aggregate({
-        where: { companyId: auth.companyId, sessaoCaixaId: sessionId },
-        _sum: { valor: true },
-      });
-      await tx.sessaoCaixa.update({
-        where: { id: sessionId },
-        data: { totalSangrias: aggregate._sum.valor ?? new Decimal(0) },
-      });
+      await this.recalculateDifference(tx, auth.companyId, sessionId);
       await tx.historicoFechamento.create({
         data: {
           companyId: auth.companyId,
@@ -541,6 +644,9 @@ export class CashClosingService {
           usuarioId: auth.userId,
         },
       });
+      if (method.controlaSangriaGaveta) {
+        await this.recalculateDifference(tx, auth.companyId, sessionId);
+      }
       return declaration;
     });
   }
@@ -551,6 +657,22 @@ export class CashClosingService {
     });
     if (!closing) throw new NotFoundException('Fechamento nao encontrado.');
     await this.ensureEditable(closing.status);
+    const unjustified = await this.prisma.sessaoCaixa.findMany({
+      where: {
+        companyId: auth.companyId,
+        fechamentoDiarioId: closingId,
+        semMovimento: false,
+        NOT: { diferencaCaixa: 0 },
+        OR: [{ justificativaDif: null }, { justificativaDif: '' }],
+      },
+      include: { pontoCaixa: { select: { nome: true } } },
+    });
+    if (unjustified.length) {
+      throw new BadRequestException({
+        code: 'CASH_DIFFERENCE_UNJUSTIFIED',
+        message: `Justifique a sobra ou quebra antes de consolidar: ${unjustified.map((item) => `${item.pontoCaixa.nome} (${item.identificadorTurno})`).join(', ')}.`,
+      });
+    }
     return this.setClosingStatus(auth, closingId, 'CONSOLIDADO_FINANCEIRO');
   }
 

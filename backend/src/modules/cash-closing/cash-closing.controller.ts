@@ -1,6 +1,7 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   Inject,
   Param,
@@ -15,6 +16,7 @@ import { CurrentAuth } from '../../common/decorators/current-auth.decorator';
 import { RequirePermissions } from '../../common/decorators/permissions.decorator';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import {
+  cashExpenseInputSchema,
   cashPointInputSchema,
   cashSessionInputSchema,
   closingCreateSchema,
@@ -22,6 +24,7 @@ import {
   reopeningInputSchema,
   sangriaInputSchema,
   cashSessionCreateSchema,
+  type CashExpenseInput,
   type CashPointInput,
   type CashSessionInput,
   type ClosingCreateInput,
@@ -120,6 +123,26 @@ export class CashClosingController {
     @Body(new ZodValidationPipe(cashSessionInputSchema)) input: CashSessionInput,
   ) {
     return this.service.updateSession(auth, closingId, sessionId, input);
+  }
+
+  @Post('sessions/:sessionId/despesas')
+  @RequirePermissions('cash_closing:manage')
+  addExpense(
+    @CurrentAuth() auth: AuthContext,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
+    @Body(new ZodValidationPipe(cashExpenseInputSchema)) input: CashExpenseInput,
+  ) {
+    return this.service.addExpense(auth, sessionId, input);
+  }
+
+  @Delete('sessions/:sessionId/despesas/:expenseId')
+  @RequirePermissions('cash_closing:manage')
+  removeExpense(
+    @CurrentAuth() auth: AuthContext,
+    @Param('sessionId', ParseUUIDPipe) sessionId: string,
+    @Param('expenseId', ParseUUIDPipe) expenseId: string,
+  ) {
+    return this.service.removeExpense(auth, sessionId, expenseId);
   }
 
   @Post('sessions/:sessionId/sangrias')

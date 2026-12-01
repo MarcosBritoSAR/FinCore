@@ -3,6 +3,7 @@ import { Prisma } from '@prisma/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { AuthContext } from '../../common/auth-context';
+import { todayIso } from '../../common/finance';
 import { PrismaService } from '../../prisma/prisma.service';
 import { OverviewService } from './overview.service';
 
@@ -41,8 +42,8 @@ describe('OverviewService', () => {
   });
 
   it('derives balances, realized expenses and upcoming titles from the authenticated company data', async () => {
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
+    // Business date (America/Sao_Paulo by default), same as the service.
+    const today = new Date(`${todayIso()}T00:00:00.000Z`);
     database.financialAccount.findMany.mockResolvedValue([{ id: accountId }]);
     database.accountMovement.aggregate
       .mockResolvedValueOnce({ _sum: { amount: new Prisma.Decimal('1000.00') } })

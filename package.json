@@ -22,7 +22,8 @@
     "db:deploy": "npm run prisma:deploy --workspace backend",
     "admin:create": "npm run admin:create --workspace backend",
     "docker:up": "docker compose up --build",
-    "docker:down": "docker compose down"
+    "docker:down": "docker compose down",
+    "test:integration": "npm run test:integration --workspace backend"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",

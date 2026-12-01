@@ -13,10 +13,13 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import type { Request } from 'express';
 
 import type { AppEnvironment } from '../../config/environment';
-import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
+import { ALLOW_PENDING_PASSWORD_KEY, IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { PrismaService } from '../../prisma/prisma.service';
 
 export const SESSION_COOKIE_NAME = 'fincore_session';
+/** Sessions without activity for this long are rejected even before the absolute expiry. */
+export const SESSION_IDLE_TIMEOUT_MS = 2 * 60 * 60 * 1000;
+const LAST_SEEN_REFRESH_MS = 5 * 60 * 1000;
 
 function hashToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
@@ -74,6 +77,8 @@ export class AuthGuard implements CanActivate {
             email: true,
             name: true,
             active: true,
+            mustChangePassword: true,
+            mfaEnabled: true,
             memberships: {
               where: {
                 active: true,
@@ -96,6 +101,15 @@ export class AuthGuard implements CanActivate {
 
     if (!session || !session.user.active || !session.company.active) {
       throw new UnauthorizedException({ code: 'SESSION_INVALID', message: 'Sessão inválida ou expirada.' });
+    }
+
+    const lastSeenAt = session.lastSeenAt instanceof Date ? session.lastSeenAt.getTime() : Date.now();
+    if (Date.now() - lastSeenAt > SESSION_IDLE_TIMEOUT_MS) {
+      await this.prisma.session.updateMany({ where: { id: session.id, revokedAt: null }, data: { revokedAt: new Date() } });
+      throw new UnauthorizedException({ code: 'SESSION_IDLE_TIMEOUT', message: 'Sessão encerrada por inatividade.' });
+    }
+    if (Date.now() - lastSeenAt > LAST_SEEN_REFRESH_MS) {
+      await this.prisma.session.updateMany({ where: { id: session.id }, data: { lastSeenAt: new Date() } });
     }
 
     const requestedCompanyId = request.header('x-company-id') ?? session.companyId;
@@ -125,6 +139,17 @@ export class AuthGuard implements CanActivate {
       }
     }
 
+    const allowPendingPassword = this.reflector.getAllAndOverride<boolean>(ALLOW_PENDING_PASSWORD_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (session.user.mustChangePassword && !allowPendingPassword) {
+      throw new ForbiddenException({
+        code: 'PASSWORD_CHANGE_REQUIRED',
+        message: 'Defina uma nova senha antes de continuar.',
+      });
+    }
+
     request.auth = {
       userId: session.user.id,
       email: session.user.email,
@@ -134,6 +159,9 @@ export class AuthGuard implements CanActivate {
       companyName: membership.company.name,
       permissions: membership.role.permissions.map((item) => item.permission.key),
       csrfToken: createCsrfToken(rawToken, this.config.getOrThrow('SESSION_SECRET')),
+      roleKey: membership.role.key,
+      mustChangePassword: session.user.mustChangePassword ?? false,
+      mfaEnabled: session.user.mfaEnabled ?? false,
     };
 
     return true;

@@ -37,4 +37,12 @@ describe('environment configuration', () => {
       }),
     ).toThrow();
   });
+
+  it('applies production guards for secrets, CORS and timezone', () => {
+    const production = { ...validEnvironment, NODE_ENV: 'production', SESSION_SECRET: 'a'.repeat(16) + 'b'.repeat(16) + '0123456789', CORS_ORIGINS: 'https://erp.example.com' };
+    expect(validateEnvironment(production)).toMatchObject({ NODE_ENV: 'production', APP_TIMEZONE: 'America/Sao_Paulo', TRUST_PROXY: 0 });
+    expect(() => validateEnvironment({ ...production, SESSION_SECRET: 'replace-this-with-at-least-32-random-characters' })).toThrow(/SESSION_SECRET/);
+    expect(() => validateEnvironment({ ...production, CORS_ORIGINS: 'http://erp.example.com' })).toThrow(/HTTPS/);
+    expect(() => validateEnvironment({ ...validEnvironment, APP_TIMEZONE: 'Mars/Olympus' })).toThrow();
+  });
 });

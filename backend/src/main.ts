@@ -1,5 +1,6 @@
 import 'reflect-metadata';
 import { NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ConfigService } from '@nestjs/config';
 
 import { AppModule } from './app.module';
@@ -8,9 +9,13 @@ import { JsonLogger } from './common/json-logger';
 import type { AppEnvironment } from './config/environment';
 
 async function bootstrap(): Promise<void> {
-  const app = await NestFactory.create(AppModule, { bufferLogs: true });
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bufferLogs: true });
+  const config = app.get(ConfigService<AppEnvironment, true>);
 
   app.useLogger(new JsonLogger());
+  const trustProxy = config.getOrThrow('TRUST_PROXY');
+  if (trustProxy > 0) app.set('trust proxy', trustProxy);
+  app.enableShutdownHooks();
   configureHttpApp(app, app.get(ConfigService<AppEnvironment, true>).getOrThrow('CORS_ORIGINS'));
 
   const port = app.get(ConfigService<AppEnvironment, true>).getOrThrow('PORT');

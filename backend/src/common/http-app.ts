@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { INestApplication } from '@nestjs/common';
 import cookieParser from 'cookie-parser';
+import { json, urlencoded } from 'express';
 import helmet from 'helmet';
 import type { NextFunction, Request, Response } from 'express';
 
@@ -13,6 +14,9 @@ export function configureHttpApp(
   allowedOrigins: string[],
 ): void {
   app.use(helmet());
+  // OFX statements are uploaded as JSON text; 5 MB covers several years of daily transactions.
+  app.use(json({ limit: '5mb' }));
+  app.use(urlencoded({ extended: false, limit: '100kb' }));
   app.use(cookieParser());
   app.use((request: Request, response: Response, next: NextFunction) => {
     const suppliedId = request.header('x-request-id');

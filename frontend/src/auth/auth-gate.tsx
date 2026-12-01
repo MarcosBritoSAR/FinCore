@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { CircleDollarSign, LoaderCircle, LogOut, RefreshCw, ShieldCheck } from 'lucide-react';
+import { CircleDollarSign, KeyRound, LoaderCircle, LogOut, RefreshCw, ShieldCheck } from 'lucide-react';
 
 import {
   ApiClientError,
@@ -7,7 +7,8 @@ import {
   type AuthSession,
   type CompanySummary,
 } from '@/lib/api-client';
-import PrototypeApp from '@/prototype/prototype-app';
+import { PasswordForm } from '@/account/password-form';
+import { AppShell } from '@/app/app-shell';
 
 type GateState =
   | { status: 'loading' }
@@ -67,9 +68,17 @@ export function AuthGate() {
     void loadSession();
 
     const handleExpiredSession = () => setState({ status: 'signed-out', message: 'Sua sessão expirou. Entre novamente.' });
+    const handlePasswordRequired = () =>
+      setState((current) => current.status === 'authenticated'
+        ? { ...current, session: { ...current.session, mustChangePassword: true } }
+        : current);
     window.addEventListener('fincore:session-expired', handleExpiredSession);
+    window.addEventListener('fincore:password-change-required', handlePasswordRequired);
 
-    return () => window.removeEventListener('fincore:session-expired', handleExpiredSession);
+    return () => {
+      window.removeEventListener('fincore:session-expired', handleExpiredSession);
+      window.removeEventListener('fincore:password-change-required', handlePasswordRequired);
+    };
   }, [loadSession]);
 
   const handleAuthenticated = (session: AuthSession) => {
@@ -121,28 +130,37 @@ export function AuthGate() {
     return <LoginScreen onAuthenticated={handleAuthenticated} message={state.message} />;
   }
 
+  if (state.session.mustChangePassword) {
+    return (
+      <main className="login-page">
+        <div className="login-card">
+          <div className="login-brand">
+            <span className="login-brand-mark"><KeyRound size={22} /></span>
+            <span><b>Defina sua senha</b><small>{state.session.user.email}</small></span>
+          </div>
+          <div className="login-heading">
+            <p>Você entrou com uma senha provisória. Crie uma senha pessoal para continuar.</p>
+          </div>
+          <PasswordForm
+            submitLabel="Salvar e continuar"
+            onChanged={async () => {
+              const session = await apiClient.currentSession();
+              setState({ status: 'authenticated', session });
+            }}
+          />
+          <button className="ghost login-alt" onClick={() => void handleLogout()}><LogOut size={14} /> Sair</button>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <div className="authenticated-app">
-      <div className="session-toolbar">
-        <div><ShieldCheck size={16} /><span>Sessão protegida</span></div>
-        <span className="session-company">{state.session.company.name} · {state.session.user.email}</span>
-        {state.message && <span className="session-error" role="alert">{state.message}</span>}
-        <button className="session-logout" onClick={() => void handleLogout()}>
-          <LogOut size={15} /> Sair
-        </button>
-      </div>
-      <div className="demo-banner" role="status">
-        <b>Módulos conectados:</b> Visão Geral, Fluxo de Caixa, Contas a Pagar, Contas a Receber, Fechamento de Caixas e Receitas usam dados persistidos da empresa autenticada.
-        Conciliação e Relatórios permanecem demonstrativos.
-      </div>
-      <PrototypeApp
-        companyName={state.session.company.name}
-        userName={state.session.user.name}
-        canManagePayables={state.session.permissions.includes('payables:manage')}
-        canManageReceivables={state.session.permissions.includes('receivables:manage')}
-        canManageCashClosing={state.session.permissions.includes('cash_closing:manage')}
-        canReopenCashClosing={state.session.permissions.includes('cash_closing:reopen')}
-        canManageRevenue={state.session.permissions.includes('revenue_declaration:manage')}
+      {state.message && <div className="session-toolbar"><span className="session-error" role="alert">{state.message}</span></div>}
+      <AppShell
+        session={state.session}
+        onLogout={handleLogout}
+        onSessionChange={(session) => setState({ status: 'authenticated', session })}
       />
     </div>
   );
@@ -159,6 +177,8 @@ function LoginScreen({
   const [password, setPassword] = useState('');
   const [companies, setCompanies] = useState<CompanySummary[]>([]);
   const [companyId, setCompanyId] = useState('');
+  const [totpCode, setTotpCode] = useState('');
+  const [mfaRequired, setMfaRequired] = useState(false);
   const [error, setError] = useState(message ?? '');
   const [submitting, setSubmitting] = useState(false);
 
@@ -172,6 +192,7 @@ function LoginScreen({
         email,
         password,
         ...(companyId ? { companyId } : {}),
+        ...(mfaRequired && totpCode ? { totpCode } : {}),
       });
       onAuthenticated(session);
     } catch (submitError) {
@@ -182,6 +203,9 @@ function LoginScreen({
       ) {
         setCompanies(submitError.details.companies);
         setError('Sua conta possui acesso a mais de uma empresa. Selecione qual deseja abrir.');
+      } else if (submitError instanceof ApiClientError && submitError.code === 'MFA_REQUIRED') {
+        setMfaRequired(true);
+        setError('');
       } else {
         setError(
           submitError instanceof Error
@@ -229,6 +253,21 @@ function LoginScreen({
             onChange={(event) => setPassword(event.target.value)}
           />
         </label>
+        {mfaRequired && (
+          <label>
+            Código do autenticador
+            <input
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              pattern="\d{6}"
+              maxLength={6}
+              required
+              autoFocus
+              value={totpCode}
+              onChange={(event) => setTotpCode(event.target.value.replace(/\D/g, ''))}
+            />
+          </label>
+        )}
         {companies.length > 0 && (
           <label>
             Empresa

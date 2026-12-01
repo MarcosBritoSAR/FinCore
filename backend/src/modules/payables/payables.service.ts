@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client';
 import Decimal from 'decimal.js';
 
 import type { AuthContext } from '../../common/auth-context';
+import { todayIso } from '../../common/finance';
 import { PrismaService } from '../../prisma/prisma.service';
 import {
   calculateOutstandingBalance,
@@ -965,7 +966,7 @@ export class PayablesService {
               accountId: settlement.accountId,
               type: 'PAYABLE_REVERSAL',
               amount: settlement.amount,
-              movementDate: new Date(),
+              movementDate: asDate(todayIso()),
               sourceId: reversal.id,
               idempotencyKey: input.idempotencyKey,
               createdById: auth.userId,

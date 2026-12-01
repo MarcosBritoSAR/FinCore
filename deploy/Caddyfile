@@ -1,0 +1,12 @@
+# Automatic HTTPS (Let's Encrypt) for the public domain. Set FINCORE_DOMAIN in .env.production.
+{$FINCORE_DOMAIN} {
+  encode zstd gzip
+  header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+  reverse_proxy web:8080 {
+    header_up X-Forwarded-Proto https
+  }
+  log {
+    output stdout
+    format json
+  }
+}

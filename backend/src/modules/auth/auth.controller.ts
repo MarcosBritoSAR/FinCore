@@ -16,11 +16,11 @@ import type { Request, Response } from 'express';
 import type { AppEnvironment } from '../../config/environment';
 import type { AuthContext } from '../../common/auth-context';
 import { CurrentAuth } from '../../common/decorators/current-auth.decorator';
-import { Public } from '../../common/decorators/public.decorator';
+import { AllowPendingPasswordChange, Public } from '../../common/decorators/public.decorator';
 import { SESSION_COOKIE_NAME } from '../../common/guards/auth.guard';
 import { ZodValidationPipe } from '../../common/pipes/zod-validation.pipe';
 import { AuthService } from './auth.service';
-import { LoginDto } from './login.dto';
+import { LoginDto, switchCompanySchema, type SwitchCompanyInput } from './login.dto';
 
 @Controller('auth')
 export class AuthController {
@@ -57,11 +57,39 @@ export class AuthController {
   }
 
   @Get('me')
+  @AllowPendingPasswordChange()
   me(@CurrentAuth() auth: AuthContext) {
     return this.auth.current(auth);
   }
 
+  @Get('companies')
+  companies(@CurrentAuth() auth: AuthContext) {
+    return this.auth.listCompanies(auth);
+  }
+
+  @Post('switch-company')
+  @HttpCode(HttpStatus.OK)
+  async switchCompany(
+    @CurrentAuth() auth: AuthContext,
+    @Body(new ZodValidationPipe(switchCompanySchema)) input: SwitchCompanyInput,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const result = await this.auth.switchCompany(auth, input.companyId, {
+      ipAddress: request.ip,
+      userAgent: request.header('user-agent'),
+    });
+    response.cookie(
+      SESSION_COOKIE_NAME,
+      result.token,
+      this.auth.sessionCookieOptions(this.config.getOrThrow('NODE_ENV') === 'production'),
+    );
+    const { token: _token, ...publicResult } = result;
+    return publicResult;
+  }
+
   @Post('logout')
+  @AllowPendingPasswordChange()
   @HttpCode(HttpStatus.OK)
   async logout(
     @CurrentAuth() auth: AuthContext,

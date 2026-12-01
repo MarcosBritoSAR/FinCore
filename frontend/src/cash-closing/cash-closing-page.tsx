@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import Decimal from 'decimal.js';
 import { Check, Plus, RefreshCw } from 'lucide-react';
 
-import { cashClosingApi, revenueApi, type CashMatrix, type CashPoint, type CashStore, type RevenueMethod } from './cash-closing-api';
+import { cashClosingApi, revenueApi, type CashExpense, type CashMatrix, type CashPoint, type CashStore, type RevenueMethod } from './cash-closing-api';
 import './cash-closing.css';
 
 function today(): string {
@@ -120,16 +120,25 @@ export function CashClosingPage({ canManage, canReopen }: { canManage: boolean; 
 
   const consolidate = async () => {
     if (!matrix) return;
-    await cashClosingApi.consolidate(matrix.fechamentoDiarioId);
-    await load();
+    if (!window.confirm('Consolidar o dia? Após consolidar, alterações exigem reabertura com justificativa.')) return;
+    try {
+      await cashClosingApi.consolidate(matrix.fechamentoDiarioId);
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível consolidar o fechamento.');
+    }
   };
 
   const reopen = async () => {
     if (!matrix) return;
     const justificativa = window.prompt('Justificativa obrigatória para reabrir o fechamento:');
     if (!justificativa || justificativa.trim().length < 5) return;
-    await cashClosingApi.reopen(matrix.fechamentoDiarioId, justificativa);
-    await load();
+    try {
+      await cashClosingApi.reopen(matrix.fechamentoDiarioId, justificativa);
+      await load();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Não foi possível reabrir o fechamento.');
+    }
   };
 
   const addSession = async () => {
@@ -237,6 +246,8 @@ export function CashClosingPage({ canManage, canReopen }: { canManage: boolean; 
             )}
             {matrix.colunasCaixas.map((column) => {
               const indicator = matrix.indicadoresPorSessao[column.sessaoId];
+              const editable = canManage && matrix.status !== 'CONSOLIDADO_FINANCEIRO';
+              const expenses = matrix.despesasPorSessao?.[column.sessaoId] ?? [];
               return (
                 <section className="cash-session-card" key={column.sessaoId}>
                   <header>
@@ -281,6 +292,17 @@ export function CashClosingPage({ canManage, canReopen }: { canManage: boolean; 
                       }}
                     />
                     {matrix.linhasMeiosEntrada
+                      .filter((method) => method.controlaSangriaGaveta)
+                      .map((method) => (
+                        <MoneyInput
+                          key={method.meioEntradaId}
+                          label={`${method.nome} (vendas declaradas)`}
+                          value={method.valoresPorSessao[column.sessaoId]?.valorTotal ?? '0'}
+                          disabled={!editable}
+                          onSave={(value) => void saveDeclaration(column.sessaoId, method.meioEntradaId, value)}
+                        />
+                      ))}
+                    {matrix.linhasMeiosEntrada
                       .filter((method) => ['CARTAO_DEBITO', 'CARTAO_CREDITO', 'TRANSFERENCIA_INSTANT', 'VOUCHER_BENEFICIO', 'CARTEIRA_PRAZO'].includes(method.natureza))
                       .map((method) => {
                         const label = method.natureza === 'CARTAO_DEBITO' ? 'Débito' :
@@ -291,8 +313,30 @@ export function CashClosingPage({ canManage, canReopen }: { canManage: boolean; 
                         return <MoneyInput key={method.meioEntradaId} label={label} value={methodValue?.valorTotal ?? '0'} disabled={!canManage || matrix.status === 'CONSOLIDADO_FINANCEIRO'} onSave={(value) => void saveDeclaration(column.sessaoId, method.meioEntradaId, value)} />;
                       })}
                   </div>
+                  <CashExpenses
+                    expenses={expenses}
+                    editable={editable}
+                    onAdd={async (input) => {
+                      try {
+                        await cashClosingApi.addExpense(column.sessaoId, input);
+                        await load();
+                      } catch (reason) {
+                        setError(reason instanceof Error ? reason.message : 'Não foi possível registrar a despesa.');
+                      }
+                    }}
+                    onRemove={async (expenseId) => {
+                      try {
+                        await cashClosingApi.removeExpense(column.sessaoId, expenseId);
+                        await load();
+                      } catch (reason) {
+                        setError(reason instanceof Error ? reason.message : 'Não foi possível remover a despesa.');
+                      }
+                    }}
+                  />
+                  {indicator?.justificativaDif && <p className="cash-justification">Justificativa: {indicator.justificativaDif}</p>}
                   <div className="cash-session-totals">
                     <span>Sangrias <b>{money(indicator?.totalSangrias ?? '0')}</b></span>
+                    <span>Despesas <b>{money(indicator?.totalDespesas ?? '0')}</b></span>
                     <span>Quebra / sobra <b>{money(indicator?.diferencaCaixa ?? '0')}</b></span>
                     <span>TAC <b>{money(indicator?.totalArrecadadoCaixa ?? '0')}</b></span>
                     <span>Flash <b>{money(indicator?.conferenciaFlash ?? '0')}</b></span>
@@ -310,6 +354,52 @@ export function CashClosingPage({ canManage, canReopen }: { canManage: boolean; 
         </>
       )}
     </>
+  );
+}
+
+function CashExpenses({
+  expenses,
+  editable,
+  onAdd,
+  onRemove,
+}: {
+  expenses: CashExpense[];
+  editable: boolean;
+  onAdd: (input: { valor: string; descricao: string; documento?: string }) => Promise<void>;
+  onRemove: (expenseId: string) => Promise<void>;
+}) {
+  const [valor, setValor] = useState('');
+  const [descricao, setDescricao] = useState('');
+  const [documento, setDocumento] = useState('');
+  const submit = async (event: FormEvent) => {
+    event.preventDefault();
+    const normalized = valor.replace(/\./g, '').replace(',', '.');
+    if (!/^\d+(\.\d{1,2})?$/.test(normalized) || new Decimal(normalized).lte(0)) return;
+    await onAdd({ valor: new Decimal(normalized).toFixed(2), descricao, ...(documento ? { documento } : {}) });
+    setValor('');
+    setDescricao('');
+    setDocumento('');
+  };
+  return (
+    <div className="cash-expenses">
+      <b>Despesas pagas com dinheiro do caixa</b>
+      {expenses.length === 0 && <small>Nenhuma despesa registrada.</small>}
+      {expenses.map((expense) => (
+        <div className="cash-expense-row" key={expense.id}>
+          <span>{expense.descricao}{expense.documento ? ` · doc. ${expense.documento}` : ''}</span>
+          <b>{money(expense.valor)}</b>
+          {editable && <button type="button" className="ghost" aria-label={`Remover despesa ${expense.descricao}`} onClick={() => void onRemove(expense.id)}>Remover</button>}
+        </div>
+      ))}
+      {editable && (
+        <form className="cash-expense-form" onSubmit={(event) => void submit(event)}>
+          <input aria-label="Valor da despesa" placeholder="Valor (ex.: 45,90)" inputMode="decimal" required value={valor} onChange={(event) => setValor(event.target.value)} />
+          <input aria-label="Descrição da despesa" placeholder="Descrição" required minLength={3} maxLength={200} value={descricao} onChange={(event) => setDescricao(event.target.value)} />
+          <input aria-label="Documento da despesa" placeholder="Nº documento (opcional)" maxLength={80} value={documento} onChange={(event) => setDocumento(event.target.value)} />
+          <button className="secondary" type="submit"><Plus size={14}/>Adicionar</button>
+        </form>
+      )}
+    </div>
   );
 }
 

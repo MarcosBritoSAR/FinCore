@@ -47,6 +47,7 @@ export interface CashMatrix {
     totalDiaModalidade: string;
   }>;
   indicadoresPorSessao: Record<string, Record<string, string>>;
+  despesasPorSessao?: Record<string, CashExpense[]>;
   resumoFinanceiroPorModalidade: {
     totalEntradasCaixa: string;
     totalCarteiraPrazo: string;
@@ -83,6 +84,14 @@ export interface CashMatrix {
   };
 }
 
+export interface CashExpense {
+  id: string;
+  valor: string;
+  descricao: string;
+  documento: string | null;
+  createdAt: string;
+}
+
 export const cashClosingApi = {
   options: (lojaId?: string) =>
     apiClient.get<{ stores: CashStore[]; points: CashPoint[]; operators: Array<{ id: string; name: string }> }>(
@@ -102,6 +111,10 @@ export const cashClosingApi = {
     apiClient.patch<unknown>(`/cash-closing/sessions/${closingId}/${sessionId}`, input),
   addSangria: (sessionId: string, input: Record<string, unknown>) =>
     apiClient.post<unknown>(`/cash-closing/sessions/${sessionId}/sangrias`, input),
+  addExpense: (sessionId: string, input: { valor: string; descricao: string; documento?: string }) =>
+    apiClient.post<CashExpense>(`/cash-closing/sessions/${sessionId}/despesas`, input),
+  removeExpense: (sessionId: string, expenseId: string) =>
+    apiClient.delete<{ removed: true }>(`/cash-closing/sessions/${sessionId}/despesas/${expenseId}`),
   setDeclaration: (sessionId: string, input: Record<string, unknown>) =>
     apiClient.post<unknown>(`/cash-closing/sessions/${sessionId}/declarations`, input),
   consolidate: (closingId: string) =>

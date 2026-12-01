@@ -14,6 +14,7 @@ const adminInputSchema = z.object({
     .min(12, 'A senha precisa ter pelo menos 12 caracteres.')
     .refine((value) => Buffer.byteLength(value, 'utf8') <= 72, 'A senha excede o limite seguro.'),
   companyName: z.string().trim().min(2).max(120),
+  adminName: z.string().trim().min(2).max(120),
 });
 
 const predefinedCategories = [
@@ -34,6 +35,16 @@ const predefinedDocumentSpecies = [
   'Promissória',
 ] as const;
 
+// Same defaults the cash-closing migration seeds for pre-existing companies.
+const predefinedPaymentMethods = [
+  { nome: 'Dinheiro', natureza: 'ESPECIE_FISICA', controlaSangriaGaveta: true, compoeTotalCaixa: true, permiteMultiplosLotes: true, obrigatorioNoFechamento: true },
+  { nome: 'PIX', natureza: 'TRANSFERENCIA_INSTANT', controlaSangriaGaveta: false, compoeTotalCaixa: true, permiteMultiplosLotes: true, obrigatorioNoFechamento: true },
+  { nome: 'Débito', natureza: 'CARTAO_DEBITO', controlaSangriaGaveta: false, compoeTotalCaixa: true, permiteMultiplosLotes: true, obrigatorioNoFechamento: false },
+  { nome: 'Crédito', natureza: 'CARTAO_CREDITO', controlaSangriaGaveta: false, compoeTotalCaixa: true, permiteMultiplosLotes: true, obrigatorioNoFechamento: false },
+  { nome: 'Crediário', natureza: 'CARTEIRA_PRAZO', controlaSangriaGaveta: false, compoeTotalCaixa: false, permiteMultiplosLotes: false, obrigatorioNoFechamento: false },
+  { nome: 'Vale Alimentação', natureza: 'VOUCHER_BENEFICIO', controlaSangriaGaveta: false, compoeTotalCaixa: true, permiteMultiplosLotes: true, obrigatorioNoFechamento: false },
+] as const;
+
 function slugify(value: string): string {
   return value
     .normalize('NFD')
@@ -49,8 +60,24 @@ async function main(): Promise<void> {
     process.loadEnvFile(rootEnvironmentFile);
   }
 
+  // Non-interactive provisioning (CI, first deploy): FINCORE_ADMIN_EMAIL, FINCORE_ADMIN_PASSWORD, FINCORE_ADMIN_COMPANY.
+  // Remove the password variable from the environment right after use.
+  prompts.override({
+    ...(process.env.FINCORE_ADMIN_EMAIL ? { email: process.env.FINCORE_ADMIN_EMAIL } : {}),
+    ...(process.env.FINCORE_ADMIN_PASSWORD ? { password: process.env.FINCORE_ADMIN_PASSWORD } : {}),
+    ...(process.env.FINCORE_ADMIN_COMPANY ? { companyName: process.env.FINCORE_ADMIN_COMPANY } : {}),
+    ...(process.env.FINCORE_ADMIN_NAME ? { adminName: process.env.FINCORE_ADMIN_NAME } : {}),
+  });
+
   const answers = await prompts(
     [
+      {
+        type: 'text',
+        name: 'adminName',
+        message: 'Nome completo do administrador',
+        validate: (value: string) =>
+          adminInputSchema.shape.adminName.safeParse(value).success || 'Informe um nome válido.',
+      },
       {
         type: 'text',
         name: 'email',
@@ -119,11 +146,15 @@ async function main(): Promise<void> {
           create: { companyId: company.id, name },
         });
       }
+      await transaction.meioEntrada.createMany({
+        data: predefinedPaymentMethods.map((method, index) => ({ ...method, companyId: company.id, ordemExibicao: index })),
+      });
       const user = await transaction.user.create({
         data: {
           email,
-          name: input.companyName,
+          name: input.adminName,
           passwordHash,
+          passwordChangedAt: new Date(),
         },
       });
 

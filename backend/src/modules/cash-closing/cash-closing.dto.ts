@@ -35,6 +35,12 @@ export const sangriaInputSchema = z.object({
   dataHora: z.iso.datetime().optional(),
 });
 
+export const cashExpenseInputSchema = z.object({
+  valor: nonNegativeMoney.refine((value) => new Decimal(value).gt(0), 'O valor da despesa deve ser maior que zero.'),
+  descricao: z.string().trim().min(3).max(200),
+  documento: z.string().trim().max(80).optional(),
+});
+
 export const declarationInputSchema = z.object({
   meioEntradaId: z.uuid(),
   valorTotal: nonNegativeMoney,
@@ -60,5 +66,6 @@ export type ClosingCreateInput = z.infer<typeof closingCreateSchema>;
 export type CashSessionInput = z.infer<typeof cashSessionInputSchema>;
 export type SangriaInput = z.infer<typeof sangriaInputSchema>;
 export type DeclarationInput = z.infer<typeof declarationInputSchema>;
+export type CashExpenseInput = z.infer<typeof cashExpenseInputSchema>;
 export type ReopeningInput = z.infer<typeof reopeningInputSchema>;
 export type CashSessionCreateInput = z.infer<typeof cashSessionCreateSchema>;

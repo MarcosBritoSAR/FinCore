@@ -8,6 +8,7 @@ const loginSchema = z.object({
     .max(72, 'A senha deve conter no máximo 72 caracteres.')
     .refine((value) => Buffer.byteLength(value, 'utf8') <= 72, 'A senha excede o limite seguro.'),
   companyId: z.string().uuid().optional(),
+  totpCode: z.string().trim().regex(/^\d{6}$/, 'O código deve ter 6 dígitos.').optional(),
 });
 
 export class LoginDto {
@@ -16,6 +17,10 @@ export class LoginDto {
   email!: string;
   password!: string;
   companyId?: string;
+  totpCode?: string;
 }
 
+export const switchCompanySchema = z.object({ companyId: z.uuid() });
+
 export type LoginInput = z.infer<typeof loginSchema>;
+export type SwitchCompanyInput = z.infer<typeof switchCompanySchema>;

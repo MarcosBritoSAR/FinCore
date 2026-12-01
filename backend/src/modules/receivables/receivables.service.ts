@@ -9,6 +9,7 @@ import { Prisma } from '@prisma/client';
 import Decimal from 'decimal.js';
 
 import type { AuthContext } from '../../common/auth-context';
+import { todayIso } from '../../common/finance';
 import { PrismaService } from '../../prisma/prisma.service';
 import type {
   ReceivableCancelInput,
@@ -648,7 +649,7 @@ export class ReceivablesService {
             accountId: receipt.accountId,
             type: 'RECEIVABLE_REVERSAL',
             amount: receipt.amount.negated(),
-            movementDate: asDate(new Date().toISOString().slice(0, 10)),
+            movementDate: asDate(todayIso()),
             sourceId: reversal.id,
             idempotencyKey: input.idempotencyKey,
             createdById: auth.userId,
